@@ -18,6 +18,9 @@
       <img src="https://img.shields.io/badge/Discord-Comunidade%20ForjaTeX-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord ForjaTeX" />
     </a>
   </p>
+  <p>
+    <img src="docs/media/ide-demo.gif" alt="ForjaTeX IDE Demo" width="900" />
+  </p>
 </div>
 
 ---
@@ -38,6 +41,47 @@ O **ForjaTeX App Suite** reúne aplicativos desktop rápidos, offline-first e de
 | **ForjaSnap** | OCR de equações e tabelas (captura de tela/PDF → LaTeX). | Em breve |
 | **ForjaBib** | Gerenciador visual de bibliografias `.bib` com importação por DOI, arXiv e ISBN, linter pre-flight, proteção de siglas/ABNT, prévia formatada e auditoria `.tex`. | Disponível |
 | **ForjaDiff** | Comparador visual de revisões com `latexdiff`. | Em breve |
+
+### 📸 Capturas de Tela e Demonstrações
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <strong>ForjaTeX App Suite (Hub Central)</strong><br />
+      <img src="docs/media/suite-demo.gif" alt="ForjaTeX App Suite Demo" width="100%" /><br />
+      <details><summary>Ver captura em alta resolução</summary><img src="docs/media/suite-screen.png" alt="ForjaTeX App Suite" width="100%" /></details>
+    </td>
+    <td width="50%" align="center">
+      <strong>ForjaTeX IDE</strong><br />
+      <img src="docs/media/ide-demo.gif" alt="ForjaTeX IDE Demo" width="100%" /><br />
+      <details><summary>Ver captura em alta resolução</summary><img src="docs/media/ide-screen.png" alt="ForjaTeX IDE" width="100%" /></details>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>ForjaTikZ (TikZ & PGFPlots)</strong><br />
+      <img src="docs/media/tikz-demo.gif" alt="ForjaTikZ Demo" width="100%" /><br />
+      <details><summary>Ver captura em alta resolução</summary><img src="docs/media/tikz-screen.png" alt="ForjaTikZ" width="100%" /></details>
+    </td>
+    <td width="50%" align="center">
+      <strong>ForjaBeam (Construtor Beamer)</strong><br />
+      <img src="docs/media/beam-demo.gif" alt="ForjaBeam Demo" width="100%" /><br />
+      <details><summary>Ver captura em alta resolução</summary><img src="docs/media/beam-screen.png" alt="ForjaBeam" width="100%" /></details>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>ForjaSlide (Apresentador 2 Telas)</strong><br />
+      <img src="docs/media/slide-demo.gif" alt="ForjaSlide Demo" width="100%" /><br />
+      <details><summary>Ver captura em alta resolução</summary><img src="docs/media/slide-screen.png" alt="ForjaSlide" width="100%" /></details>
+    </td>
+    <td width="50%" align="center">
+      <strong>ForjaBib (Bibliografias & CSL)</strong><br />
+      <img src="docs/media/bib-demo.gif" alt="ForjaBib Demo" width="100%" /><br />
+      <details><summary>Ver captura em alta resolução</summary><img src="docs/media/bib-screen.png" alt="ForjaBib" width="100%" /></details>
+    </td>
+  </tr>
+</table>
 
 ### Download
 Baixe os instaladores para **Windows** (`.exe` / `.msi`) e **Linux** (`.deb` / `.AppImage`) diretamente na aba [**Releases**](https://github.com/jeanjpimenta/forjatex-suite/releases).
@@ -70,6 +114,47 @@ Quer ajudar a traduzir o **ForjaTeX** para Espanhol, Francês, Alemão ou outro 
 | **ForjaSnap** | Equation & table OCR (screenshot/PDF → LaTeX). | Coming soon |
 | **ForjaBib** | Visual `.bib` bibliography manager with DOI, ISBN, and arXiv lookup, pre-flight linter, acronym/ABNT helpers, live preview, and `.tex` citation audit. | Available |
 | **ForjaDiff** | Visual revision comparator powered by `latexdiff`. | Coming soon |
+
+### 📸 Screenshots & Demos
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <strong>ForjaTeX App Suite (Central Hub)</strong><br />
+      <img src="docs/media/suite-demo.gif" alt="ForjaTeX App Suite Demo" width="100%" /><br />
+      <details><summary>View high-res screenshot</summary><img src="docs/media/suite-screen.png" alt="ForjaTeX App Suite" width="100%" /></details>
+    </td>
+    <td width="50%" align="center">
+      <strong>ForjaTeX IDE</strong><br />
+      <img src="docs/media/ide-demo.gif" alt="ForjaTeX IDE Demo" width="100%" /><br />
+      <details><summary>View high-res screenshot</summary><img src="docs/media/ide-screen.png" alt="ForjaTeX IDE" width="100%" /></details>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>ForjaTikZ (TikZ & PGFPlots)</strong><br />
+      <img src="docs/media/tikz-demo.gif" alt="ForjaTikZ Demo" width="100%" /><br />
+      <details><summary>View high-res screenshot</summary><img src="docs/media/tikz-screen.png" alt="ForjaTikZ" width="100%" /></details>
+    </td>
+    <td width="50%" align="center">
+      <strong>ForjaBeam (Beamer Builder)</strong><br />
+      <img src="docs/media/beam-demo.gif" alt="ForjaBeam Demo" width="100%" /><br />
+      <details><summary>View high-res screenshot</summary><img src="docs/media/beam-screen.png" alt="ForjaBeam" width="100%" /></details>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>ForjaSlide (Dual-Screen Presenter)</strong><br />
+      <img src="docs/media/slide-demo.gif" alt="ForjaSlide Demo" width="100%" /><br />
+      <details><summary>View high-res screenshot</summary><img src="docs/media/slide-screen.png" alt="ForjaSlide" width="100%" /></details>
+    </td>
+    <td width="50%" align="center">
+      <strong>ForjaBib (Bibliography & CSL)</strong><br />
+      <img src="docs/media/bib-demo.gif" alt="ForjaBib Demo" width="100%" /><br />
+      <details><summary>View high-res screenshot</summary><img src="docs/media/bib-screen.png" alt="ForjaBib" width="100%" /></details>
+    </td>
+  </tr>
+</table>
 
 ### Download
 Grab the latest **Windows** (`.exe` / `.msi`) and **Linux** (`.deb` / `.AppImage`) installers from [**GitHub Releases**](https://github.com/jeanjpimenta/forjatex-suite/releases).
