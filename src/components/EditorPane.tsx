@@ -16,6 +16,7 @@ import {
   ImagePlus,
   Italic,
   List,
+  Plus,
   Save,
   Sigma,
   Table,
@@ -57,6 +58,12 @@ interface EditorPaneProps {
   onOpenFontWizard: () => void;
   onOpenImageWizard: () => void;
   onForwardSync: (fileRel: string, line: number) => void;
+  hasProject: boolean;
+  selectedExplorerDir: string | null;
+  onCreateFileInExplorer: (
+    fileName: string,
+    extension: '.tex' | '.bib' | '.sty' | '.cls' | '.txt'
+  ) => Promise<void>;
 }
 
 function countRealWords(latex: string): number {
@@ -89,7 +96,40 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
   onOpenFontWizard,
   onOpenImageWizard,
   onForwardSync,
+  hasProject,
+  selectedExplorerDir,
+  onCreateFileInExplorer,
 }) => {
+  const ALLOWED_EXTENSIONS = ['.tex', '.bib', '.sty', '.cls', '.txt'] as const;
+  const [newFileModalOpen, setNewFileModalOpen] = React.useState(false);
+  const [newFileName, setNewFileName] = React.useState('');
+  const [newFileExt, setNewFileExt] = React.useState<'.tex' | '.bib' | '.sty' | '.cls' | '.txt'>('.tex');
+  const [newFileError, setNewFileError] = React.useState('');
+  const [creatingFile, setCreatingFile] = React.useState(false);
+
+  const handleConfirmNewFile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newFileName.trim();
+    if (!trimmed) {
+      setNewFileError('Informe um nome para o arquivo.');
+      return;
+    }
+    if (trimmed.includes('/') || trimmed.includes('\\')) {
+      setNewFileError('Use apenas o nome do arquivo (sem / ou \\).');
+      return;
+    }
+    setCreatingFile(true);
+    setNewFileError('');
+    try {
+      await onCreateFileInExplorer(trimmed, newFileExt);
+      setNewFileModalOpen(false);
+      setNewFileName('');
+    } catch (err) {
+      setNewFileError(String(err));
+    } finally {
+      setCreatingFile(false);
+    }
+  };
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<typeof Monaco | null>(null);
   const indexRef = useRef<ProjectIndex>(projectIndex);
@@ -329,6 +369,21 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
               </div>
             );
           })}
+          {hasProject && (
+            <button
+              type="button"
+              className="tf-ws-add-btn tf-editor-add-btn"
+              onClick={() => {
+                setNewFileName('');
+                setNewFileExt('.tex');
+                setNewFileError('');
+                setNewFileModalOpen(true);
+              }}
+              title={`Criar novo arquivo em ${selectedExplorerDir || 'pasta do projeto'}`}
+            >
+              <Plus size={12} />
+            </button>
+          )}
         </div>
 
         {activeTab && !activeTab.is_binary && (
@@ -706,6 +761,96 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
           </div>
         )}
       </div>
+
+      {newFileModalOpen && (
+        <div className="tf-modal-backdrop" onClick={() => !creatingFile && setNewFileModalOpen(false)}>
+          <div
+            className="tf-modal"
+            style={{ width: 430, maxWidth: '94vw' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="tf-modal-header">
+              <span>Novo Arquivo no Projeto</span>
+              <button
+                type="button"
+                className="tf-icon-btn"
+                onClick={() => !creatingFile && setNewFileModalOpen(false)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmNewFile} className="tf-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
+                  Pasta selecionada no Explorer
+                </div>
+                <div
+                  style={{
+                    fontSize: 11,
+                    padding: '6px 8px',
+                    borderRadius: 6,
+                    background: 'var(--bg-root)',
+                    border: '1px solid var(--border-subtle)',
+                    color: 'var(--text-secondary)',
+                    wordBreak: 'break-all',
+                  }}
+                >
+                  {selectedExplorerDir || 'Raiz do projeto'}
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                  Nome do arquivo
+                </label>
+                <input
+                  autoFocus
+                  type="text"
+                  className="tf-input"
+                  style={{ width: '100%' }}
+                  placeholder="ex: capitulo2"
+                  value={newFileName}
+                  onChange={(e) => setNewFileName(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Extensão</div>
+                <div className="tf-ext-pills">
+                  {ALLOWED_EXTENSIONS.map((ext) => (
+                    <button
+                      key={ext}
+                      type="button"
+                      className={`tf-ext-pill ${newFileExt === ext ? 'active' : ''}`}
+                      onClick={() => setNewFileExt(ext)}
+                    >
+                      {ext}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {newFileError && (
+                <div style={{ fontSize: 11, color: '#f43f5e' }}>{newFileError}</div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="tf-btn-secondary"
+                  disabled={creatingFile}
+                  onClick={() => setNewFileModalOpen(false)}
+                >
+                  Cancelar
+                </button>
+                <button type="submit" className="tf-btn-primary" disabled={creatingFile}>
+                  {creatingFile ? 'Criando...' : `Criar ${newFileName.trim() ? newFileName.trim().replace(/\.(tex|bib|sty|cls|txt)$/i, '') + newFileExt : newFileExt}`}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

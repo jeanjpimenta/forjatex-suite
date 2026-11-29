@@ -2176,6 +2176,45 @@ body,
   border-color: var(--accent-cyan);
 }
 
+.tf-editor-add-btn {
+  margin-left: 6px;
+  flex-shrink: 0;
+}
+
+.tf-tree-selected-dir {
+  background: rgba(56, 189, 248, 0.12);
+  border-left: 2px solid var(--accent-cyan);
+}
+
+.tf-ext-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tf-ext-pill {
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  cursor: pointer;
+}
+
+.tf-ext-pill:hover {
+  border-color: var(--accent-cyan);
+  color: var(--text-primary);
+}
+
+.tf-ext-pill.active {
+  background: var(--accent-cyan);
+  border-color: var(--accent-cyan);
+  color: #0b111e;
+  font-weight: 700;
+}
+
 .tf-pdf-scroll.pan-ready {
   cursor: grab;
 }

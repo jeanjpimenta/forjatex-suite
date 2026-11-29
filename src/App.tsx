@@ -239,6 +239,10 @@ export function App() {
   const [mdImportOpen, setMdImportOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarTab, setSidebarTab] = useState<SidebarTabId>('files');
+  const [selectedExplorerDir, setSelectedExplorerDir] = useState<string | null>(null);
+  useEffect(() => {
+    setSelectedExplorerDir(activeWs.projectDir);
+  }, [activeWs.id, activeWs.projectDir]);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     const saved = localStorage.getItem(STORAGE_THEME_KEY);
     return saved === 'light' ? 'light' : 'dark';
@@ -1020,6 +1024,8 @@ export function App() {
                   if (node) await openFileNode(node, line);
                 }}
                 onSetMainFile={handleSetMainFile}
+                selectedDir={selectedExplorerDir || activeWs.projectDir}
+                onSelectDir={setSelectedExplorerDir}
                 onCreateEntry={async (parentDir, name, isDir) => {
                   const sep = parentDir.includes('\\') ? '\\' : '/';
                   await createProjectEntry(`${parentDir}${sep}${name}`, isDir);
@@ -1072,6 +1078,32 @@ export function App() {
                 onOpenFontWizard={() => setFontWizardOpen(true)}
                 onOpenImageWizard={() => setImageWizardOpen(true)}
                 onForwardSync={handleForwardSync}
+                hasProject={Boolean(activeWs.projectDir)}
+                selectedExplorerDir={selectedExplorerDir || activeWs.projectDir}
+                onCreateFileInExplorer={async (fileName, extension) => {
+                  const baseDir = selectedExplorerDir || activeWs.projectDir;
+                  if (!baseDir || !activeWs.projectDir) return;
+                  const cleanBase = fileName.replace(/\.(tex|bib|sty|cls|txt)$/i, '');
+                  const finalName = `${cleanBase}${extension}`;
+                  const sep = baseDir.includes('\\') ? '\\' : '/';
+                  const fullPath = `${baseDir}${sep}${finalName}`;
+                  await createProjectEntry(fullPath, false);
+                  await handleRefreshTree();
+                  const prefix = activeWs.projectDir.endsWith(sep)
+                    ? activeWs.projectDir
+                    : `${activeWs.projectDir}${sep}`;
+                  const relativePath = fullPath.startsWith(prefix)
+                    ? fullPath.slice(prefix.length)
+                    : finalName;
+                  await openFileNode({
+                    name: finalName,
+                    path: fullPath,
+                    relative_path: relativePath,
+                    is_dir: false,
+                    extension: extension.slice(1),
+                    is_aux: false,
+                  });
+                }}
               />
             </div>
           </div>

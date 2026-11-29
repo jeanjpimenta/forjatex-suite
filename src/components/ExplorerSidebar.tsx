@@ -49,6 +49,8 @@ interface ExplorerSidebarProps {
   onSetMainFile: (relativePath: string) => void;
   onCreateEntry: (parentDir: string, name: string, isDir: boolean) => Promise<void>;
   onOpenGitSettings: () => void;
+  selectedDir?: string | null;
+  onSelectDir?: (dirPath: string) => void;
   activeTab?: 'files' | 'structure' | 'git';
   onTabChange?: (tab: 'files' | 'structure' | 'git') => void;
 }
@@ -81,6 +83,8 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
   onSetMainFile,
   onCreateEntry,
   onOpenGitSettings,
+  selectedDir,
+  onSelectDir,
   activeTab: controlledTab,
   onTabChange,
 }) => {
@@ -168,7 +172,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!creating || !projectDir || !newName.trim()) return;
-    await onCreateEntry(projectDir, newName.trim(), creating.isDir);
+    await onCreateEntry(selectedDir || projectDir, newName.trim(), creating.isDir);
     setNewName('');
     setCreating(null);
   };
@@ -186,12 +190,16 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
           (node.relative_path === highlightedFile || node.path === highlightedFile);
 
         if (node.is_dir) {
+          const isSelectedDir = selectedDir === node.path;
           return (
             <div key={node.path}>
               <div
-                className="tf-tree-row"
+                className={`tf-tree-row ${isSelectedDir ? 'tf-tree-selected-dir' : ''}`}
                 style={{ paddingLeft: `${8 + depth * 14}px` }}
-                onClick={() => toggleDir(node.relative_path)}
+                onClick={() => {
+                  toggleDir(node.relative_path);
+                  onSelectDir?.(node.path);
+                }}
               >
                 {isExpanded ? (
                   <ChevronDown size={14} className="text-slate-400 shrink-0" />
@@ -601,11 +609,23 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
         </div>
       ) : (
         <>
-          <div className="tf-project-banner">
+          <div
+            className="tf-project-banner"
+            onClick={() => onSelectDir?.(projectDir)}
+            title="Clique para selecionar a pasta raiz do projeto"
+            style={{ cursor: 'pointer' }}
+          >
             <div className="tf-project-folder" title={projectDir}>
               {projectDir.split(/[\\/]/).pop() || projectDir}
             </div>
-            <button type="button" className="tf-link-btn" onClick={onOpenFolder}>
+            <button
+              type="button"
+              className="tf-link-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenFolder();
+              }}
+            >
               Trocar
             </button>
           </div>
