@@ -102,15 +102,25 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
   const { t } = useI18n();
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
   const [showAux, setShowAux] = useState(false);
-  const [creating, setCreating] = useState<{ isDir: boolean } | null>(null);
+  const [creating, setCreating] = useState<{
+    isDir: boolean;
+    targetDir?: string;
+    targetRelPath?: string;
+  } | null>(null);
   const [newName, setNewName] = useState('');
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
-    relativePath: string;
-    name: string;
+    targetDir: string;
+    targetRelPath?: string;
+    texFile?: { relativePath: string; name: string };
   } | null>(null);
   const highlightRef = useRef<HTMLDivElement | null>(null);
+
+  const parentDirOf = (fullPath: string): string => {
+    const idx = Math.max(fullPath.lastIndexOf('/'), fullPath.lastIndexOf('\\'));
+    return idx > 0 ? fullPath.slice(0, idx) : fullPath;
+  };
 
   useEffect(() => {
     if (sidebarTab === 'git' && projectDir) {
@@ -172,7 +182,11 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!creating || !projectDir || !newName.trim()) return;
-    await onCreateEntry(selectedDir || projectDir, newName.trim(), creating.isDir);
+    const destDir = creating.targetDir || selectedDir || projectDir;
+    await onCreateEntry(destDir, newName.trim(), creating.isDir);
+    if (creating.targetRelPath) {
+      setExpandedDirs((prev) => ({ ...prev, [creating.targetRelPath!]: true }));
+    }
     setNewName('');
     setCreating(null);
   };
@@ -199,6 +213,17 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                 onClick={() => {
                   toggleDir(node.relative_path);
                   onSelectDir?.(node.path);
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onSelectDir?.(node.path);
+                  setContextMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    targetDir: node.path,
+                    targetRelPath: node.relative_path,
+                  });
                 }}
               >
                 {isExpanded ? (
@@ -227,14 +252,23 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
             style={{ paddingLeft: `${22 + depth * 14}px` }}
             onClick={() => onSelectFile(node)}
             onContextMenu={(e) => {
-              if (node.extension !== 'tex') return;
               e.preventDefault();
               e.stopPropagation();
+              const parentDir = parentDirOf(node.path);
+              const relIdx = Math.max(
+                node.relative_path.lastIndexOf('/'),
+                node.relative_path.lastIndexOf('\\')
+              );
+              const parentRel = relIdx > 0 ? node.relative_path.slice(0, relIdx) : undefined;
               setContextMenu({
                 x: e.clientX,
                 y: e.clientY,
-                relativePath: node.relative_path,
-                name: node.name,
+                targetDir: parentDir,
+                targetRelPath: parentRel,
+                texFile:
+                  node.extension === 'tex'
+                    ? { relativePath: node.relative_path, name: node.name }
+                    : undefined,
               });
             }}
             title={
@@ -642,7 +676,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
               <input
                 autoFocus
                 type="text"
-                placeholder={creating.isDir ? 'Nome da pasta...' : 'ex: capitulo2.tex'}
+                placeholder={creating.isDir ? 'Nome da nova pasta...' : 'ex: capitulo2.tex'}
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 onKeyDown={(e) => e.key === 'Escape' && setCreating(null)}
@@ -650,7 +684,21 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
             </form>
           )}
 
-          <div className="tf-tree-scroll">{renderNodes(tree)}</div>
+          <div
+            className="tf-tree-scroll"
+            onContextMenu={(e) => {
+              if (!projectDir) return;
+              e.preventDefault();
+              e.stopPropagation();
+              setContextMenu({
+                x: e.clientX,
+                y: e.clientY,
+                targetDir: projectDir,
+              });
+            }}
+          >
+            {renderNodes(tree)}
+          </div>
 
           {contextMenu && (
             <div
@@ -661,19 +709,64 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
               <button
                 type="button"
                 className="tf-context-menu-item"
-                disabled={contextMenu.relativePath === mainFile}
                 onClick={() => {
-                  onSetMainFile(contextMenu.relativePath);
+                  setCreating({
+                    isDir: true,
+                    targetDir: contextMenu.targetDir,
+                    targetRelPath: contextMenu.targetRelPath,
+                  });
+                  setNewName('');
                   setContextMenu(null);
                 }}
               >
-                <Star size={13} className="text-amber-400" fill="currentColor" />
-                <span>
-                  {contextMenu.relativePath === mainFile
-                    ? `Principal atual (${contextMenu.name})`
-                    : `Definir "${contextMenu.name}" como arquivo principal`}
-                </span>
+                <FolderPlus size={13} className="text-amber-400" />
+                <span>Nova Pasta...</span>
               </button>
+              <button
+                type="button"
+                className="tf-context-menu-item"
+                onClick={() => {
+                  setCreating({
+                    isDir: false,
+                    targetDir: contextMenu.targetDir,
+                    targetRelPath: contextMenu.targetRelPath,
+                  });
+                  setNewName('');
+                  setContextMenu(null);
+                }}
+              >
+                <FilePlus size={13} className="text-sky-400" />
+                <span>Novo Arquivo...</span>
+              </button>
+              <button
+                type="button"
+                className="tf-context-menu-item"
+                onClick={() => {
+                  setContextMenu(null);
+                  onRefresh();
+                }}
+              >
+                <RefreshCw size={13} className="text-slate-400" />
+                <span>Atualizar Árvore</span>
+              </button>
+              {contextMenu.texFile && (
+                <button
+                  type="button"
+                  className="tf-context-menu-item"
+                  disabled={contextMenu.texFile.relativePath === mainFile}
+                  onClick={() => {
+                    onSetMainFile(contextMenu.texFile!.relativePath);
+                    setContextMenu(null);
+                  }}
+                >
+                  <Star size={13} className="text-amber-400" fill="currentColor" />
+                  <span>
+                    {contextMenu.texFile.relativePath === mainFile
+                      ? `Principal atual (${contextMenu.texFile.name})`
+                      : `Definir "${contextMenu.texFile.name}" como principal`}
+                  </span>
+                </button>
+              )}
             </div>
           )}
         </>
