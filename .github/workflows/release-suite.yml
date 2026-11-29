@@ -214,10 +214,16 @@ jobs:
           def url(name: str) -> str:
               return f"{base}/{name}" if name else ""
 
+          def read_ver(app_dir: str, fallback: str) -> str:
+              conf = Path(app_dir) / "src-tauri" / "tauri.conf.json"
+              if conf.exists():
+                  return json.loads(conf.read_text(encoding="utf-8")).get("version", fallback)
+              return fallback
+
           manifest = {
               "updatedAt": datetime.now(timezone.utc).isoformat(),
               "suite": {
-                  "latestVersion": "1.2.9",
+                  "latestVersion": read_ver("forjatex-suite", "1.2.9"),
                   "installerFile": pick("suite", ".msi"),
                   "installerUrl": url(pick("suite", ".msi")),
                   "msiFile": pick("suite", ".msi"),
@@ -233,7 +239,7 @@ jobs:
                   {
                       "id": "forjatex",
                       "name": "ForjaTeX IDE",
-                      "latestVersion": "1.4.1",
+                      "latestVersion": read_ver(".", "1.4.2"),
                       "installerFile": pick("forjatex", ".msi"),
                       "installerUrl": url(pick("forjatex", ".msi")),
                       "msiFile": pick("forjatex", ".msi"),
@@ -249,7 +255,7 @@ jobs:
                   {
                       "id": "forjatikz",
                       "name": "ForjaTikZ",
-                      "latestVersion": "1.5.1",
+                      "latestVersion": read_ver("forjatikz", "1.5.1"),
                       "installerFile": pick("forjatikz", ".msi"),
                       "installerUrl": url(pick("forjatikz", ".msi")),
                       "msiFile": pick("forjatikz", ".msi"),
@@ -265,7 +271,7 @@ jobs:
                   {
                       "id": "forjabeam",
                       "name": "ForjaBeam",
-                      "latestVersion": "1.0.1",
+                      "latestVersion": read_ver("forjabeam", "1.0.1"),
                       "installerFile": pick("forjabeam", ".msi"),
                       "installerUrl": url(pick("forjabeam", ".msi")),
                       "msiFile": pick("forjabeam", ".msi"),
@@ -281,7 +287,7 @@ jobs:
                   {
                       "id": "forjaslide",
                       "name": "ForjaSlide",
-                      "latestVersion": "1.0.2",
+                      "latestVersion": read_ver("forjaslide", "1.0.3"),
                       "installerFile": pick("forjaslide", ".msi"),
                       "installerUrl": url(pick("forjaslide", ".msi")),
                       "msiFile": pick("forjaslide", ".msi"),
@@ -297,7 +303,7 @@ jobs:
                   {
                       "id": "forjabib",
                       "name": "ForjaBib",
-                      "latestVersion": "1.0.5",
+                      "latestVersion": read_ver("forjabib", "1.0.5"),
                       "installerFile": pick("forjabib", ".msi"),
                       "installerUrl": url(pick("forjabib", ".msi")),
                       "msiFile": pick("forjabib", ".msi"),
