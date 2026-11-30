@@ -135,6 +135,7 @@ fn cancel_compilation() -> Result<(), String> {
 }
 
 mod markdown;
+mod self_update;
 
 #[tauri::command]
 fn open_manual_pdf(file_name: String, bytes: Vec<u8>) -> Result<(), String> {
@@ -2253,7 +2254,9 @@ pub fn run() {
             git_save_credential,
             git_clone,
             markdown::convert_markdown_to_latex,
-            open_manual_pdf
+            open_manual_pdf,
+            self_update::check_suite_manifest,
+            self_update::trigger_self_update
         ])
         .run(tauri::generate_context!())
         .expect("error while building ForjaTeX");

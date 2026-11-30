@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod self_update;
+
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -164,7 +166,9 @@ fn main() {
             fetch_url_text,
             open_file_path,
             compile_bib_style_test,
-            open_manual_pdf
+            open_manual_pdf,
+            self_update::check_suite_manifest,
+            self_update::trigger_self_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running ForjaBib");

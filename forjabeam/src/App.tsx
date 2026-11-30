@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { SelfUpdateModal } from './components/SelfUpdateModal';
 import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
@@ -1331,6 +1332,7 @@ export default function App() {
           </div>
         </div>
       )}
+      <SelfUpdateModal appId="forjabeam" appName="ForjaBeam" />
     </div>
   );
 }

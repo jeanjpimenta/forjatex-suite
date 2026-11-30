@@ -438,6 +438,12 @@ export default function App() {
   const [bannerText, setBannerText] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [lastChecked, setLastChecked] = useState('agora');
+  const [runningAppModal, setRunningAppModal] = useState<{
+    app: SuiteAppEntry;
+    silent: boolean;
+    forceRetry: boolean;
+    closing: boolean;
+  } | null>(null);
 
   const scanInstalled = async () => {
     try {
@@ -469,7 +475,23 @@ export default function App() {
   useEffect(() => {
     getVersion().then(setSuiteVersion).catch(() => {});
     scanInstalled();
-    void checkUpdates(true);
+    void (async () => {
+      await checkUpdates(true);
+      try {
+        const pendingId = await invoke<string | null>('get_pending_update_arg');
+        if (pendingId) {
+          setApps((current) => {
+            const target = current.find((a) => a.id === pendingId);
+            if (target) {
+              setTimeout(() => void handleInstallOrUpdate(target, true), 300);
+            }
+            return current;
+          });
+        }
+      } catch {
+        // ignore
+      }
+    })();
     void refreshCacheInfo();
     generatePixQrDataUrl('DoacaoFjTexSuite')
       .then(({ brCode, qrUrl }) => {
@@ -572,9 +594,26 @@ export default function App() {
     return { url: item.installerUrl, fileName: item.installerFile };
   };
 
-  const handleInstallOrUpdate = async (app: SuiteAppEntry, silent = true) => {
+  const handleInstallOrUpdate = async (
+    app: SuiteAppEntry,
+    silent = true,
+    skipRunningCheck = false
+  ) => {
     const pkg = resolvePackage(app);
     if (!pkg.url || !pkg.fileName) return;
+
+    if (!skipRunningCheck) {
+      try {
+        const running = await invoke<boolean>('is_app_running', { id: app.id });
+        if (running) {
+          setRunningAppModal({ app, silent, forceRetry: false, closing: false });
+          return;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
     setBusyId(app.id);
     try {
       const msg = await invoke<string>('download_and_run_installer', {
@@ -1689,6 +1728,90 @@ export default function App() {
                   </div>
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+      {runningAppModal && (
+        <div
+          className="ac-modal-backdrop"
+          onClick={() => !runningAppModal.closing && setRunningAppModal(null)}
+        >
+          <div
+            className="ac-modal"
+            style={{ maxWidth: 460 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="ac-modal-head">
+              <strong>
+                {locale === 'pt-BR'
+                  ? `${runningAppModal.app.name} está aberto`
+                  : `${runningAppModal.app.name} is currently running`}
+              </strong>
+              <button
+                type="button"
+                className="ac-icon-btn"
+                disabled={runningAppModal.closing}
+                onClick={() => setRunningAppModal(null)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13 }}>
+              <p style={{ margin: 0, lineHeight: 1.5 }}>
+                {runningAppModal.forceRetry
+                  ? locale === 'pt-BR'
+                    ? `O ${runningAppModal.app.name} ainda está em execução. Salve seus arquivos e clique em "Forçar fechamento e atualizar" ou feche-o manualmente.`
+                    : `${runningAppModal.app.name} is still running. Save your files and click "Force close & update" or close it manually.`
+                  : locale === 'pt-BR'
+                  ? `Para evitar erros de arquivo em uso durante a instalação, feche o ${runningAppModal.app.name} antes de atualizar. Certifique-se de salvar seus arquivos.`
+                  : `To avoid file-in-use errors during installation, please close ${runningAppModal.app.name} before updating. Make sure your work is saved.`}
+              </p>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button
+                  type="button"
+                  className="ac-btn"
+                  disabled={runningAppModal.closing}
+                  onClick={() => setRunningAppModal(null)}
+                >
+                  {locale === 'pt-BR' ? 'Cancelar' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  className="ac-action-main"
+                  disabled={runningAppModal.closing}
+                  onClick={async () => {
+                    const modal = runningAppModal;
+                    setRunningAppModal({ ...modal, closing: true });
+                    try {
+                      const closed = await invoke<boolean>('close_running_app', {
+                        id: modal.app.id,
+                        force: modal.forceRetry,
+                      });
+                      if (closed) {
+                        setRunningAppModal(null);
+                        void handleInstallOrUpdate(modal.app, modal.silent, true);
+                      } else {
+                        setRunningAppModal({ ...modal, closing: false, forceRetry: true });
+                      }
+                    } catch {
+                      setRunningAppModal({ ...modal, closing: false, forceRetry: true });
+                    }
+                  }}
+                >
+                  {runningAppModal.closing
+                    ? locale === 'pt-BR'
+                      ? 'Fechando...'
+                      : 'Closing...'
+                    : runningAppModal.forceRetry
+                    ? locale === 'pt-BR'
+                      ? 'Forçar fechamento e atualizar'
+                      : 'Force close & update'
+                    : locale === 'pt-BR'
+                    ? 'Fechar aplicativo e atualizar'
+                    : 'Close app & update'}
+                </button>
+              </div>
             </div>
           </div>
         </div>

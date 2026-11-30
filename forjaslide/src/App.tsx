@@ -73,6 +73,7 @@ import {
 import { MarkdownNotes } from './components/MarkdownNotes';
 import { TeleprompterModal } from './components/TeleprompterModal';
 import { AnalyticsModal } from './components/AnalyticsModal';
+import { SelfUpdateModal } from './components/SelfUpdateModal';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -1863,6 +1864,7 @@ export default function App() {
           </div>
         </div>
       )}
+      {!isAudience && <SelfUpdateModal appId="forjaslide" appName="ForjaSlide" />}
     </div>
   );
 }

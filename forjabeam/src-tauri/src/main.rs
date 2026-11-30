@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod self_update;
+
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -176,7 +178,9 @@ fn main() {
             open_file_path,
             compile_beamer_pdf,
             launch_forjaslide_with_pdf,
-            open_manual_pdf
+            open_manual_pdf,
+            self_update::check_suite_manifest,
+            self_update::trigger_self_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running ForjaBeam");

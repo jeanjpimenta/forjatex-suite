@@ -330,6 +330,12 @@ async fn download_and_run_installer(
 
     #[cfg(target_os = "windows")]
     {
+        if !self_update && is_app_running(id.clone()) {
+            return Err(format!(
+                "O aplicativo '{}' está aberto. Feche-o antes de instalar a atualização.",
+                id
+            ));
+        }
         if self_update {
             let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
             let installer_str = dest.to_string_lossy().to_string();
@@ -492,6 +498,88 @@ fn open_manual_pdf(file_name: String, bytes: Vec<u8>) -> Result<(), String> {
     Ok(())
 }
 
+fn app_exe_name(id: &str) -> Option<&'static str> {
+    match id {
+        "forjatex" => Some(if cfg!(target_os = "windows") { "forjatex.exe" } else { "forjatex" }),
+        "forjatikz" => Some(if cfg!(target_os = "windows") { "forjatikz.exe" } else { "forjatikz" }),
+        "forjabeam" => Some(if cfg!(target_os = "windows") { "forjabeam.exe" } else { "forjabeam" }),
+        "forjaslide" => Some(if cfg!(target_os = "windows") { "forjaslide.exe" } else { "forjaslide" }),
+        "forjabib" => Some(if cfg!(target_os = "windows") { "forjabib.exe" } else { "forjabib" }),
+        _ => None,
+    }
+}
+
+#[tauri::command]
+fn is_app_running(id: String) -> bool {
+    let Some(exe) = app_exe_name(&id) else {
+        return false;
+    };
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(out) = silent_command("tasklist")
+            .args(["/FI", &format!("IMAGENAME eq {}", exe), "/NH"])
+            .output()
+        {
+            let stdout = String::from_utf8_lossy(&out.stdout).to_lowercase();
+            return stdout.contains(&exe.to_lowercase());
+        }
+        false
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(out) = Command::new("pgrep").args(["-x", exe]).output() {
+            return out.status.success();
+        }
+        false
+    }
+}
+
+#[tauri::command]
+fn close_running_app(id: String, force: bool) -> Result<bool, String> {
+    let Some(exe) = app_exe_name(&id) else {
+        return Ok(true);
+    };
+    #[cfg(target_os = "windows")]
+    {
+        let mut args = vec!["/IM", exe];
+        if force {
+            args.push("/F");
+            args.push("/T");
+        }
+        let _ = silent_command("taskkill").args(&args).output();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut args = vec![];
+        if force {
+            args.push("-9");
+        }
+        args.push(exe);
+        let _ = Command::new("pkill").args(&args).output();
+    }
+
+    for _ in 0..12 {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        if !is_app_running(id.clone()) {
+            return Ok(true);
+        }
+    }
+    Ok(!is_app_running(id))
+}
+
+#[tauri::command]
+fn get_pending_update_arg() -> Option<String> {
+    let args: Vec<String> = std::env::args().collect();
+    for i in 0..args.len() {
+        if args[i] == "--update" {
+            if let Some(val) = args.get(i + 1) {
+                return Some(val.clone());
+            }
+        }
+    }
+    None
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -503,7 +591,10 @@ fn main() {
             download_and_run_installer,
             get_installer_cache_info,
             clear_installer_cache,
-            open_manual_pdf
+            open_manual_pdf,
+            is_app_running,
+            close_running_app,
+            get_pending_update_arg
         ])
         .run(tauri::generate_context!())
         .expect("error while running ForjaTeX Suite");

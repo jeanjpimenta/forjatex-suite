@@ -30,6 +30,7 @@ import { UserTagsScriptsModal } from './components/UserTagsScriptsModal';
 import { FontWizardModal } from './components/FontWizardModal';
 import { ImageWizardModal } from './components/ImageWizardModal';
 import { QuickRefModal } from './components/QuickRefModal';
+import { SelfUpdateModal } from './components/SelfUpdateModal';
 import type {
   AISettings,
   CompilerDistribution,
@@ -1435,6 +1436,7 @@ export function App() {
           }));
         }}
       />
+      <SelfUpdateModal appId="forjatex" appName="ForjaTeX IDE" />
     </div>
   );
 }
