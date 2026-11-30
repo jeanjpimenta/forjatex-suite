@@ -10,6 +10,7 @@ import {
   FolderOpen,
   Plus,
   Sparkles,
+  Square,
   X,
 } from 'lucide-react';
 import { ActivityBar, type SidebarTabId } from './components/ActivityBar';
@@ -43,6 +44,7 @@ import type {
   WorkspaceSession,
 } from './types/ide';
 import {
+  cancelCompilation,
   cleanAuxiliaryFiles,
   compileLatex,
   createProjectEntry,
@@ -182,6 +184,18 @@ export function App() {
   );
 
   const [isCompiling, setIsCompiling] = useState(false);
+  const [compileElapsedSec, setCompileElapsedSec] = useState(0);
+
+  useEffect(() => {
+    if (!isCompiling) {
+      setCompileElapsedSec(0);
+      return;
+    }
+    const id = window.setInterval(() => {
+      setCompileElapsedSec((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isCompiling]);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
 
   const [detectedCompilers, setDetectedCompilers] = useState<CompilerInfo[]>([]);
@@ -879,10 +893,24 @@ export function App() {
           >
             {isCompiling ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
             <span>
-              {t('topbar.compile')} ({activeWs.mainFile.split('/').pop()})
-              {activeQuickBuild ? ` · ${activeQuickBuild.name}` : ''}
+              {isCompiling
+                ? `Compilando (${compileElapsedSec}s)...`
+                : `${t('topbar.compile')} (${activeWs.mainFile.split('/').pop()})`}
+              {!isCompiling && activeQuickBuild ? ` · ${activeQuickBuild.name}` : ''}
             </span>
           </button>
+
+          {isCompiling && (
+            <button
+              type="button"
+              className="tf-stop-btn"
+              onClick={() => void cancelCompilation()}
+              title="Cancelar compilação em andamento"
+            >
+              <Square size={11} fill="currentColor" />
+              <span>Parar</span>
+            </button>
+          )}
 
           {compileMenu && (
             <div

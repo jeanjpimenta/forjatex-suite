@@ -92,6 +92,10 @@ export async function compileLatex(request: CompileRequest): Promise<CompileResu
   return invoke<CompileResult>('compile_latex', { request });
 }
 
+export async function cancelCompilation(): Promise<void> {
+  return invoke<void>('cancel_compilation');
+}
+
 export async function synctexLookup(
   projectDir: string,
   mainFile: string,

@@ -5,9 +5,134 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::Manager;
+
+static ACTIVE_COMPILE_PID: Mutex<Option<u32>> = Mutex::new(None);
+static COMPILE_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+fn kill_pid_tree(pid: u32) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = silent_command("taskkill")
+            .args(["/F", "/T", "/PID", &pid.to_string()])
+            .stdin(Stdio::null())
+            .output();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .stdin(Stdio::null())
+            .output();
+    }
+}
+
+fn run_command_managed(mut cmd: Command, timeout_secs: u64, binary_label: &str) -> Result<Output, String> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd.spawn().map_err(|e| {
+        format!(
+            "Não foi possível executar '{}': {}. Verifique se o compilador está instalado.",
+            binary_label, e
+        )
+    })?;
+
+    let pid = child.id();
+    if let Ok(mut guard) = ACTIVE_COMPILE_PID.lock() {
+        *guard = Some(pid);
+    }
+
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+
+    let out_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut s) = stdout_pipe {
+            let _ = s.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let err_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut s) = stderr_pipe {
+            let _ = s.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let start = Instant::now();
+    let timeout = Duration::from_secs(timeout_secs);
+
+    let status = loop {
+        if COMPILE_CANCELLED.load(Ordering::Relaxed) {
+            kill_pid_tree(pid);
+            let _ = child.wait();
+            if let Ok(mut guard) = ACTIVE_COMPILE_PID.lock() {
+                *guard = None;
+            }
+            let _ = out_handle.join();
+            let _ = err_handle.join();
+            return Err("Compilação cancelada pelo usuário.".to_string());
+        }
+
+        if start.elapsed() > timeout {
+            kill_pid_tree(pid);
+            let _ = child.wait();
+            if let Ok(mut guard) = ACTIVE_COMPILE_PID.lock() {
+                *guard = None;
+            }
+            let _ = out_handle.join();
+            let _ = err_handle.join();
+            return Err(format!(
+                "Tempo limite excedido ({}s). O código LaTeX pode conter um loop infinito ou cálculo muito pesado.",
+                timeout_secs
+            ));
+        }
+
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => std::thread::sleep(Duration::from_millis(60)),
+            Err(e) => {
+                kill_pid_tree(pid);
+                if let Ok(mut guard) = ACTIVE_COMPILE_PID.lock() {
+                    *guard = None;
+                }
+                return Err(format!("Erro ao aguardar compilação: {}", e));
+            }
+        }
+    };
+
+    if let Ok(mut guard) = ACTIVE_COMPILE_PID.lock() {
+        *guard = None;
+    }
+
+    let stdout = out_handle.join().unwrap_or_default();
+    let stderr = err_handle.join().unwrap_or_default();
+
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+#[tauri::command]
+fn cancel_compilation() -> Result<(), String> {
+    COMPILE_CANCELLED.store(true, Ordering::Relaxed);
+    if let Ok(guard) = ACTIVE_COMPILE_PID.lock() {
+        if let Some(pid) = *guard {
+            kill_pid_tree(pid);
+        }
+    }
+    Ok(())
+}
 
 mod markdown;
 
@@ -614,7 +739,14 @@ fn load_existing_pdf(
 }
 
 #[tauri::command]
-fn compile_latex(request: CompileRequest) -> Result<CompileResult, String> {
+async fn compile_latex(request: CompileRequest) -> Result<CompileResult, String> {
+    tauri::async_runtime::spawn_blocking(move || compile_latex_sync(request))
+        .await
+        .map_err(|e| format!("Erro interno na thread de compilação: {}", e))?
+}
+
+fn compile_latex_sync(request: CompileRequest) -> Result<CompileResult, String> {
+    COMPILE_CANCELLED.store(false, Ordering::Relaxed);
     let start = Instant::now();
     let project_path = Path::new(&request.project_dir);
     let main_rel = Path::new(&request.main_file);
@@ -691,9 +823,7 @@ fn compile_latex(request: CompileRequest) -> Result<CompileResult, String> {
         used_command = format!("{} {}", binary, args.join(" "));
     }
 
-    let output = cmd
-        .output()
-        .map_err(|e| format!("Não foi possível executar '{}': {}. Verifique se o compilador está instalado.", binary, e))?;
+    let output = run_command_managed(cmd, 180, &binary)?;
 
     // Sequential Quick Build: if custom quick_build_steps are provided, run remaining steps;
     // otherwise if auto_run_bib is enabled, detect .bcf / \bibdata and run bib + 2 passes.
@@ -718,7 +848,9 @@ fn compile_latex(request: CompileRequest) -> Result<CompileResult, String> {
                         &request.texlive_bin_dir,
                         &request.tectonic_bin_dir,
                     );
-                    let _ = silent_command(&bin).current_dir(&out_dir).arg(&arg).output();
+                    let mut bib_cmd = silent_command(&bin);
+                    bib_cmd.current_dir(&out_dir).arg(&arg);
+                    run_command_managed(bib_cmd, 120, &bin)?;
                 } else if s == "makeindex" {
                     let bin = resolve_compiler_binary(
                         &request.distribution,
@@ -728,10 +860,9 @@ fn compile_latex(request: CompileRequest) -> Result<CompileResult, String> {
                         &request.texlive_bin_dir,
                         &request.tectonic_bin_dir,
                     );
-                    let _ = silent_command(&bin)
-                        .current_dir(&out_dir)
-                        .arg(format!("{}.idx", stem))
-                        .output();
+                    let mut idx_cmd = silent_command(&bin);
+                    idx_cmd.current_dir(&out_dir).arg(format!("{}.idx", stem));
+                    run_command_managed(idx_cmd, 120, &bin)?;
                 } else {
                     let bin = resolve_compiler_binary(
                         &request.distribution,
@@ -749,7 +880,9 @@ fn compile_latex(request: CompileRequest) -> Result<CompileResult, String> {
                         args.push("-output-directory=build".to_string());
                     }
                     args.push(main_filename.clone());
-                    let _ = silent_command(&bin).current_dir(work_dir).args(&args).output();
+                    let mut step_cmd = silent_command(&bin);
+                    step_cmd.current_dir(work_dir).args(&args);
+                    run_command_managed(step_cmd, 180, &bin)?;
                 }
             }
         }
@@ -778,7 +911,7 @@ fn compile_latex(request: CompileRequest) -> Result<CompileResult, String> {
             let mut bib_cmd = silent_command(&bib_bin);
             bib_cmd.current_dir(&out_dir);
             bib_cmd.arg(&bib_arg);
-            let _ = bib_cmd.output();
+            run_command_managed(bib_cmd, 120, &bib_bin)?;
 
             for _ in 0..2 {
                 let mut pass_cmd = silent_command(&binary);
@@ -792,7 +925,7 @@ fn compile_latex(request: CompileRequest) -> Result<CompileResult, String> {
                 }
                 pass_args.push(main_filename.clone());
                 pass_cmd.args(&pass_args);
-                let _ = pass_cmd.output();
+                run_command_managed(pass_cmd, 180, &binary)?;
             }
         }
     }
@@ -2094,6 +2227,7 @@ pub fn run() {
             create_project_entry,
             load_existing_pdf,
             compile_latex,
+            cancel_compilation,
             synctex_lookup,
             synctex_forward,
             clean_auxiliary_files,
