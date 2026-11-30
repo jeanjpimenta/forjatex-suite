@@ -59,6 +59,8 @@
 
 ## 🇧🇷 Português (Brasil)
 
+**Site Oficial:** https://forjatex.com.br
+
 O **ForjaTeX App Suite** reúne aplicativos desktop rápidos, offline-first e de código aberto desenvolvidos em **Tauri v2 + Rust + React** para simplificar todo o fluxo de trabalho acadêmico e científico em LaTeX.
 
 ### Aplicativos da Suíte
@@ -90,6 +92,8 @@ Quer ajudar a traduzir o **ForjaTeX** para Espanhol, Francês, Alemão ou outro 
 ---
 
 ## 🇺🇸 English
+
+**Official Website:** https://forjatex.com.br
 
 **ForjaTeX App Suite** is a free, open-source, offline-first desktop ecosystem built with **Tauri v2 + Rust + React** designed to streamline scientific writing in LaTeX.
 
