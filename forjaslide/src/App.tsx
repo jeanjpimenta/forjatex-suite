@@ -238,7 +238,6 @@ export default function App() {
 
   // Audience-only state
   const [audPdfDoc, setAudPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
-  const [audPdfPath, setAudPdfPath] = useState<string | null>(null);
   const [audPage, setAudPage] = useState(1);
   const [audDualMode, setAudDualMode] = useState<DualMode>('auto');
   const [audFitMode, setAudFitMode] = useState<FitMode>('fit');
@@ -425,7 +424,6 @@ export default function App() {
       void prev?.destroy();
       return doc;
     });
-    setAudPdfPath(path);
   }, []);
 
   // Presenter startup: monitors + hot-plug polling + CLI arg + Pix QR
@@ -523,12 +521,14 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [isAudience, activeTab?.id, activeTab?.customNotes]);
 
-  // Audience listener + ready handshake + Esc/F5 close
+  // Audience listener + pull initial state + Esc/F5 close
+  const audPdfPathRef = useRef<string | null>(null);
   useEffect(() => {
     if (!isAudience) return;
-    const unlistenPromise = listen<string>('slide-sync', async (ev) => {
+
+    const applySyncPayload = async (raw: string) => {
       try {
-        const payload = JSON.parse(ev.payload) as SyncPayload;
+        const payload = JSON.parse(raw) as SyncPayload;
         setAudBlack(payload.blackScreen);
         setAudWhite(payload.whiteScreen);
         setAudFitMode(payload.fitMode);
@@ -539,13 +539,24 @@ export default function App() {
           setAudZoomRect(payload.zoomRect);
           setAudPage(payload.currentPage);
         }
-        if (payload.pdfPath && payload.pdfPath !== audPdfPath) {
+        if (payload.pdfPath && payload.pdfPath !== audPdfPathRef.current) {
+          audPdfPathRef.current = payload.pdfPath;
           await loadAudiencePdf(payload.pdfPath);
           setAudPage(payload.currentPage);
         }
       } catch {
         // ignore
       }
+    };
+
+    invoke<string | null>('get_latest_slide_state')
+      .then((raw) => {
+        if (raw) void applySyncPayload(raw);
+      })
+      .catch(() => {});
+
+    const unlistenPromise = listen<string>('slide-sync', (ev) => {
+      void applySyncPayload(ev.payload);
     });
 
     void unlistenPromise.then(() => {
@@ -564,7 +575,7 @@ export default function App() {
       window.removeEventListener('keydown', onAudKey);
       void unlistenPromise.then((fn) => fn());
     };
-  }, [isAudience, audPdfPath, loadAudiencePdf]);
+  }, [isAudience, loadAudiencePdf]);
 
   // Presenter: listen for audience-ready & audience-closed
   const buildSyncPayload = useCallback((): SyncPayload => {

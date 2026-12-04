@@ -4,7 +4,10 @@ mod self_update;
 
 use std::fs;
 use std::path::Path;
+use std::sync::Mutex;
 use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
+
+static LATEST_SLIDE_STATE: Mutex<Option<String>> = Mutex::new(None);
 
 #[derive(serde::Serialize)]
 struct MonitorInfo {
@@ -42,7 +45,7 @@ fn list_monitors(app: tauri::AppHandle) -> Result<Vec<MonitorInfo>, String> {
 }
 
 #[tauri::command]
-fn open_audience_window(app: tauri::AppHandle, monitor_index: usize) -> Result<(), String> {
+async fn open_audience_window(app: tauri::AppHandle, monitor_index: usize) -> Result<(), String> {
     let monitors = app.available_monitors().map_err(|e| e.to_string())?;
     let target_mon = monitors.get(monitor_index).or_else(|| monitors.first());
 
@@ -71,12 +74,17 @@ fn open_audience_window(app: tauri::AppHandle, monitor_index: usize) -> Result<(
     .background_color(tauri::window::Color(0, 0, 0, 255));
 
     if let Some(m) = target_mon {
+        let scale = m.scale_factor().max(1.0);
         builder = builder
-            .position(m.position().x as f64, m.position().y as f64)
-            .inner_size(m.size().width as f64, m.size().height as f64);
+            .position(m.position().x as f64 / scale, m.position().y as f64 / scale)
+            .inner_size(m.size().width as f64 / scale, m.size().height as f64 / scale);
     }
 
     let win = builder.build().map_err(|e| format!("Falha ao abrir janela do público: {}", e))?;
+    if let Some(m) = target_mon {
+        let _ = win.set_position(PhysicalPosition::new(m.position().x, m.position().y));
+        let _ = win.set_size(PhysicalSize::new(m.size().width, m.size().height));
+    }
     let _ = win.set_fullscreen(true);
     if let Some(main_win) = app.get_webview_window("main") {
         let _ = main_win.set_focus();
@@ -85,11 +93,9 @@ fn open_audience_window(app: tauri::AppHandle, monitor_index: usize) -> Result<(
 }
 
 #[tauri::command]
-fn close_audience_window(app: tauri::AppHandle) -> Result<(), String> {
+async fn close_audience_window(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("audience") {
-        if win.destroy().is_err() {
-            win.close().map_err(|e| e.to_string())?;
-        }
+        let _ = win.close();
     }
     let _ = app.emit("audience-closed", ());
     Ok(())
@@ -97,7 +103,15 @@ fn close_audience_window(app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn sync_slide_state(app: tauri::AppHandle, state_json: String) -> Result<(), String> {
+    if let Ok(mut guard) = LATEST_SLIDE_STATE.lock() {
+        *guard = Some(state_json.clone());
+    }
     app.emit("slide-sync", state_json).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_latest_slide_state() -> Option<String> {
+    LATEST_SLIDE_STATE.lock().ok().and_then(|g| g.clone())
 }
 
 #[tauri::command]
@@ -238,10 +252,14 @@ fn main() {
         .on_window_event(|window, event| {
             if window.label() == "main" {
                 if let tauri::WindowEvent::CloseRequested { .. } = event {
-                    if let Some(aud) = window.app_handle().get_webview_window("audience") {
-                        let _ = aud.destroy();
-                    }
-                    window.app_handle().exit(0);
+                    let app = window.app_handle().clone();
+                    std::thread::spawn(move || {
+                        if let Some(aud) = app.get_webview_window("audience") {
+                            let _ = aud.close();
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(80));
+                        std::process::exit(0);
+                    });
                 }
             }
         })
@@ -250,6 +268,7 @@ fn main() {
             open_audience_window,
             close_audience_window,
             sync_slide_state,
+            get_latest_slide_state,
             read_pdf_bytes,
             save_text_file,
             read_text_file,
