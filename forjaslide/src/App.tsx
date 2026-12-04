@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { emit, listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import * as pdfjsLib from 'pdfjs-dist';
@@ -228,10 +228,11 @@ async function renderPdfSlice(
 }
 
 export default function App() {
-  const isAudience = useMemo(
-    () => new URLSearchParams(window.location.search).get('view') === 'audience',
-    []
-  );
+  const isAudience = useMemo(() => {
+    const flagged = (window as unknown as { __FORJASLIDE_IS_AUDIENCE__?: boolean })
+      .__FORJASLIDE_IS_AUDIENCE__;
+    return flagged === true || new URLSearchParams(window.location.search).get('view') === 'audience';
+  }, []);
 
   const [themeMode, setThemeMode] = useState<'dark' | 'light'>('dark');
 
@@ -294,6 +295,8 @@ export default function App() {
   const [copyTag, setCopyTag] = useState<string | null>(null);
 
   const currentCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvasBoxRef = useRef<HTMLDivElement | null>(null);
+  const [canvasBoxSize, setCanvasBoxSize] = useState<{ w: number; h: number }>({ w: 900, h: 600 });
   const nextCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const notesCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const audienceCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -320,6 +323,22 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', themeMode);
   }, [themeMode]);
+
+  useEffect(() => {
+    if (isAudience) return;
+    const el = canvasBoxRef.current;
+    if (!el) return;
+    const update = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 40 && r.height > 40) {
+        setCanvasBoxSize({ w: Math.floor(r.width), h: Math.floor(r.height) });
+      }
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isAudience, largeSlide, showThumbs]);
 
   const loadPdfIntoTab = useCallback(
     async (path: string) => {
@@ -504,7 +523,7 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [isAudience, activeTab?.id, activeTab?.customNotes]);
 
-  // Audience listener
+  // Audience listener + ready handshake + Esc/F5 close
   useEffect(() => {
     if (!isAudience) return;
     const unlistenPromise = listen<string>('slide-sync', async (ev) => {
@@ -528,17 +547,30 @@ export default function App() {
         // ignore
       }
     });
+
+    void unlistenPromise.then(() => {
+      void emit('audience-ready');
+    });
+
+    const onAudKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'F5') {
+        e.preventDefault();
+        void invoke('close_audience_window');
+      }
+    };
+    window.addEventListener('keydown', onAudKey);
+
     return () => {
+      window.removeEventListener('keydown', onAudKey);
       void unlistenPromise.then((fn) => fn());
     };
   }, [isAudience, audPdfPath, loadAudiencePdf]);
 
-  // Sync Presenter -> Audience
-  useEffect(() => {
-    if (isAudience) return;
+  // Presenter: listen for audience-ready & audience-closed
+  const buildSyncPayload = useCallback((): SyncPayload => {
     const audTargetPage = isFrozen && frozenPage ? frozenPage : activeTab?.currentPage ?? 1;
     const currentStrokes = activeTab ? activeTab.strokesByPage[audTargetPage] ?? [] : [];
-    const payload: SyncPayload = {
+    return {
       pdfPath: activeTab?.pdfPath ?? null,
       currentPage: audTargetPage,
       dualMode: activeTab?.dualMode ?? 'auto',
@@ -550,19 +582,27 @@ export default function App() {
       laserPos: isFrozen ? null : laserPos,
       strokes: currentStrokes,
     };
-    invoke('sync_slide_state', { stateJson: JSON.stringify(payload) }).catch(() => {});
-  }, [
-    isAudience,
-    activeTab,
-    fitMode,
-    isFrozen,
-    frozenPage,
-    zoomRect,
-    blackScreen,
-    whiteScreen,
-    laserPos,
-    audienceActive,
-  ]);
+  }, [activeTab, fitMode, isFrozen, frozenPage, zoomRect, blackScreen, whiteScreen, laserPos]);
+
+  useEffect(() => {
+    if (isAudience) return;
+    const u1 = listen('audience-ready', () => {
+      invoke('sync_slide_state', { stateJson: JSON.stringify(buildSyncPayload()) }).catch(() => {});
+    });
+    const u2 = listen('audience-closed', () => {
+      setAudienceActive(false);
+    });
+    return () => {
+      void u1.then((fn) => fn());
+      void u2.then((fn) => fn());
+    };
+  }, [isAudience, buildSyncPayload]);
+
+  // Sync Presenter -> Audience
+  useEffect(() => {
+    if (isAudience) return;
+    invoke('sync_slide_state', { stateJson: JSON.stringify(buildSyncPayload()) }).catch(() => {});
+  }, [isAudience, buildSyncPayload, audienceActive]);
 
   // Render Presenter canvases
   useEffect(() => {
@@ -587,14 +627,24 @@ export default function App() {
         }
         const useDual =
           activeTab.dualMode === 'right' || (activeTab.dualMode === 'auto' && wide);
+        const baseSliceW = useDual ? vp.width / 2 : vp.width;
+        const baseSliceH = vp.height;
+        const cssFitScale = Math.min(
+          Math.max(100, canvasBoxSize.w - 8) / Math.max(1, baseSliceW),
+          Math.max(100, canvasBoxSize.h - 8) / Math.max(1, baseSliceH)
+        );
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const renderScale = Math.max(1.2, Math.min(5, cssFitScale * dpr));
         await renderPdfSlice(
           activeDoc,
           activeTab.currentPage,
           currentCanvasRef.current,
-          1.7,
+          renderScale,
           useDual ? 'left' : 'full',
           zoomRect
         );
+        currentCanvasRef.current.style.width = `${Math.floor(baseSliceW * cssFitScale)}px`;
+        currentCanvasRef.current.style.height = `${Math.floor(baseSliceH * cssFitScale)}px`;
         if (useDual && notesCanvasRef.current) {
           await renderPdfSlice(
             activeDoc,
@@ -633,6 +683,7 @@ export default function App() {
     activeTab?.currentPage,
     activeTab?.dualMode,
     zoomRect,
+    canvasBoxSize,
   ]);
 
   // Render Audience canvas
@@ -646,14 +697,23 @@ export default function App() {
         const wide = vp.width / vp.height > 2.2;
         if (cancelled) return;
         const useDual = audDualMode === 'right' || (audDualMode === 'auto' && wide);
+        const baseSliceW = useDual ? vp.width / 2 : vp.width;
+        const baseSliceH = vp.height;
+        const fitScale = Math.min(
+          window.innerWidth / Math.max(1, baseSliceW),
+          window.innerHeight / Math.max(1, baseSliceH)
+        );
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
         await renderPdfSlice(
           audPdfDoc,
           audPage,
           audienceCanvasRef.current,
-          2.2,
+          Math.max(1.5, Math.min(6, fitScale * dpr)),
           useDual ? 'left' : 'full',
           audZoomRect
         );
+        audienceCanvasRef.current.style.width = `${Math.floor(baseSliceW * fitScale)}px`;
+        audienceCanvasRef.current.style.height = `${Math.floor(baseSliceH * fitScale)}px`;
       }
     })();
     return () => {
@@ -1462,7 +1522,7 @@ export default function App() {
             </div>
           )}
 
-          <div className="fs-canvas-box">
+          <div className="fs-canvas-box" ref={canvasBoxRef}>
             {!activeTab ? (
               <div style={{ textAlign: 'center', color: 'var(--muted)', padding: 24 }}>
                 <Monitor size={42} style={{ opacity: 0.45, marginBottom: 10 }} />

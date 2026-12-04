@@ -53,18 +53,22 @@ fn open_audience_window(app: tauri::AppHandle, monitor_index: usize) -> Result<(
         }
         let _ = existing.set_fullscreen(true);
         let _ = existing.show();
-        let _ = existing.set_focus();
+        if let Some(main_win) = app.get_webview_window("main") {
+            let _ = main_win.set_focus();
+        }
         return Ok(());
     }
 
     let mut builder = WebviewWindowBuilder::new(
         &app,
         "audience",
-        WebviewUrl::App("index.html?view=audience".into()),
+        WebviewUrl::App("index.html".into()),
     )
     .title("ForjaSlide — Público")
     .decorations(false)
-    .always_on_top(false);
+    .always_on_top(false)
+    .initialization_script("window.__FORJASLIDE_IS_AUDIENCE__ = true;")
+    .background_color(tauri::window::Color(0, 0, 0, 255));
 
     if let Some(m) = target_mon {
         builder = builder
@@ -74,14 +78,20 @@ fn open_audience_window(app: tauri::AppHandle, monitor_index: usize) -> Result<(
 
     let win = builder.build().map_err(|e| format!("Falha ao abrir janela do público: {}", e))?;
     let _ = win.set_fullscreen(true);
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.set_focus();
+    }
     Ok(())
 }
 
 #[tauri::command]
 fn close_audience_window(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("audience") {
-        win.close().map_err(|e| e.to_string())?;
+        if win.destroy().is_err() {
+            win.close().map_err(|e| e.to_string())?;
+        }
     }
+    let _ = app.emit("audience-closed", ());
     Ok(())
 }
 
@@ -225,6 +235,16 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { .. } = event {
+                    if let Some(aud) = window.app_handle().get_webview_window("audience") {
+                        let _ = aud.destroy();
+                    }
+                    window.app_handle().exit(0);
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             list_monitors,
             open_audience_window,
