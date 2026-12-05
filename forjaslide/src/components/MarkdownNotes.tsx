@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 
 interface MarkdownNotesProps {
   text: string;
@@ -44,7 +44,13 @@ export const MarkdownNotes: React.FC<MarkdownNotesProps> = ({
   fontSize,
   onSelectLine,
 }) => {
+  const activeRef = useRef<HTMLDivElement | null>(null);
   const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+
+  useEffect(() => {
+    activeRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [activeLine, text]);
+
   if (lines.length === 0) {
     return (
       <div className="fs-md-empty" style={{ fontSize }}>
@@ -82,6 +88,7 @@ export const MarkdownNotes: React.FC<MarkdownNotesProps> = ({
         return (
           <div
             key={idx}
+            ref={isActive ? activeRef : undefined}
             className={`${cls}${isActive ? ' guide-active' : ''}`}
             onClick={() => onSelectLine?.(idx)}
           >

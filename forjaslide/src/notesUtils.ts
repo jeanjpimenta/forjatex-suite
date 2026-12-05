@@ -52,10 +52,32 @@ export function serializeNoteMd(notes: Record<number, string>): string {
 }
 
 /**
- * Parses .pdfpc files (`[notes]` section with `### N` headers).
+ * Parses .pdfpc files: supports both modern JSON (`pages[].idx` + `pages[].note`)
+ * and legacy `[notes]` / `### N` INI-style sections.
  */
 export function parsePdfpcNotes(src: string): Record<number, string> {
   const out: Record<number, string> = {};
+  const trimmed = src.trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        pages?: Array<{ idx?: number; note?: string }>;
+      };
+      if (Array.isArray(parsed.pages)) {
+        parsed.pages.forEach((entry, i) => {
+          const note = typeof entry.note === 'string' ? entry.note.trim() : '';
+          if (note) {
+            const pageNum = typeof entry.idx === 'number' ? entry.idx + 1 : i + 1;
+            if (pageNum > 0) out[pageNum] = note;
+          }
+        });
+        return out;
+      }
+    } catch {
+      // fall through to INI-style parser
+    }
+  }
+
   const lines = src.split(/\r?\n/);
   let inNotes = false;
   let cur: number | null = null;

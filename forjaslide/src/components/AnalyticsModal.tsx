@@ -1,11 +1,12 @@
 import React from 'react';
 import { X } from 'lucide-react';
-import { SessionData } from '../types';
+import { LogicalFrame, SessionData } from '../types';
 import { computeInsights, formatClock } from '../analyticsUtils';
 
 interface AnalyticsModalProps {
   open: boolean;
   numPages: number;
+  logicalFrames: LogicalFrame[];
   targetMinutes: number;
   session: SessionData;
   prevSession: SessionData | null;
@@ -16,6 +17,7 @@ interface AnalyticsModalProps {
 export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
   open,
   numPages,
+  logicalFrames,
   targetMinutes,
   session,
   prevSession,
@@ -24,10 +26,22 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
 }) => {
   if (!open) return null;
 
-  const insights = computeInsights(session, numPages, targetMinutes);
+  const frames: LogicalFrame[] =
+    logicalFrames.length > 0
+      ? logicalFrames
+      : Array.from({ length: numPages }, (_, i) => ({
+          index: i + 1,
+          firstPage: i + 1,
+          lastPage: i + 1,
+          title: `Frame ${i + 1}`,
+          isBackup: false,
+        }));
+
+  const talkFramesCount = frames.filter((f) => !f.isBackup).length || frames.length;
+  const insights = computeInsights(session, talkFramesCount, targetMinutes);
   const maxSec = Math.max(
     1,
-    ...Array.from({ length: numPages }, (_, i) => session.perFrame[i + 1] || 0)
+    ...frames.map((f) => session.perFrame[f.index] || 0)
   );
 
   return (
@@ -80,26 +94,28 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
 
         <div className="fs-analytics-bars">
           <div className="fs-pane-head" style={{ marginBottom: 6 }}>
-            <span>Tempo por Slide (clique para ir)</span>
+            <span>Tempo por Frame (clique para ir)</span>
           </div>
           <div className="fs-bars-list">
-            {Array.from({ length: numPages }, (_, i) => i + 1).map((p) => {
-              const sec = session.perFrame[p] || 0;
-              const prevSec = prevSession?.perFrame[p] || 0;
+            {frames.map((f) => {
+              const sec = session.perFrame[f.index] || 0;
+              const prevSec = prevSession?.perFrame[f.index] || 0;
               const pct = Math.min(100, (sec / maxSec) * 100);
-              const hasQ = session.questions.includes(p);
+              const hasQ = session.questions.some(
+                (q) => q >= f.firstPage && q <= f.lastPage
+              );
               return (
                 <button
-                  key={p}
+                  key={f.index}
                   type="button"
-                  className="fs-bar-row"
+                  className={`fs-bar-row ${f.isBackup ? 'backup' : ''}`}
                   onClick={() => {
-                    onGoPage(p);
+                    onGoPage(f.firstPage);
                     onClose();
                   }}
                 >
                   <span className="fs-bar-label">
-                    #{p} {hasQ ? '❓' : ''}
+                    #{f.index} {f.isBackup ? 'B' : ''} {hasQ ? '❓' : ''}
                   </span>
                   <div className="fs-bar-track">
                     <div className="fs-bar-fill" style={{ width: `${pct}%` }} />

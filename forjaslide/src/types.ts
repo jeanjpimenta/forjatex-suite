@@ -5,6 +5,8 @@ export interface MonitorInfo {
   height: number;
   x: number;
   y: number;
+  is_presenter: boolean;
+  is_primary: boolean;
 }
 
 export type InkKind = 'pen' | 'highlighter';
@@ -25,6 +27,32 @@ export interface Stroke {
   points: Array<{ x: number; y: number }>;
 }
 
+export interface MediaOverlay {
+  id: string;
+  src: string;
+  isGif: boolean;
+  rect: [number, number, number, number]; // normalized [x0, y0, x1, y1]
+}
+
+export interface MediaPlaybackState {
+  playing: boolean;
+  time: number;
+}
+
+export interface AnimateGroup {
+  id: string;
+  frameIds: string[]; // annotation ids sorted by frame index
+  rect: [number, number, number, number];
+}
+
+export interface AnimatePlaybackState {
+  frame: number;
+  total: number;
+  playing: boolean;
+  mode: 'loop' | 'bounce';
+  dir: 1 | -1;
+}
+
 export interface SyncPayload {
   pdfPath: string | null;
   currentPage: number;
@@ -36,6 +64,8 @@ export interface SyncPayload {
   whiteScreen: boolean;
   laserPos: { x: number; y: number } | null;
   strokes: Stroke[];
+  mediaState?: Record<string, MediaPlaybackState>;
+  animateState?: Record<string, number>;
 }
 
 export interface OutlineSection {
@@ -58,9 +88,68 @@ export interface SessionData {
   inkStrokes: number;
 }
 
+export interface BeamerNavInfo {
+  frames: Array<[number, number]>;
+  appendix_start: number | null;
+}
+
+export interface LogicalFrame {
+  index: number; // 1-based logical frame number
+  firstPage: number; // 1-based PDF page
+  lastPage: number;  // 1-based PDF page
+  title: string;
+  isBackup: boolean;
+}
+
+export interface TexDiagnostic {
+  severity: 'error' | 'warning';
+  file: string;
+  line: number | null;
+  message: string;
+}
+
+export interface CompileTexResult {
+  success: boolean;
+  pdf_path: string;
+  tex_root: string;
+  engine: string;
+  diagnostics: TexDiagnostic[];
+  log: string;
+}
+
+export interface PdfAccessibilityRawAudit {
+  has_struct_tree: boolean;
+  is_marked: boolean;
+  has_lang: boolean;
+  has_title: boolean;
+  figures_total: number;
+  figures_missing_alt: number;
+  has_to_unicode: boolean;
+  blocks_screen_readers: boolean;
+}
+
+export type WcagPrinciple = 'Perceptível' | 'Operável' | 'Compreensível' | 'Robusto';
+
+export interface AccessibilityIssue {
+  id: string;
+  principle: WcagPrinciple;
+  severity: 'error' | 'warning';
+  source: 'PDF' | 'TeX';
+  page: number | null;
+  message: string;
+}
+
+export interface SyncTexTarget {
+  file: string;
+  line: number;
+}
+
 export interface DeckTab {
   id: string;
   pdfPath: string;
+  texPath?: string | null;
+  engine?: string | null;
+  diagnostics?: TexDiagnostic[];
   pdfName: string;
   numPages: number;
   currentPage: number;
@@ -74,4 +163,5 @@ export interface DeckTab {
   session: SessionData;
   prevSession: SessionData | null;
   outline: OutlineSection[];
+  logicalFrames: LogicalFrame[];
 }

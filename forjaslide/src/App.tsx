@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
+  Accessibility,
   BarChart3,
   Bookmark,
   Check,
@@ -47,15 +48,24 @@ import {
   PIX_KEY,
 } from './pixDonate';
 import {
+  AnimateGroup,
+  AnimatePlaybackState,
+  BeamerNavInfo,
+  CompileTexResult,
   DeckTab,
   DualMode,
   FitMode,
+  LogicalFrame,
+  MediaOverlay,
+  MediaPlaybackState,
   MonitorInfo,
   OutlineSection,
   SearchMatch,
   SessionData,
   Stroke,
   SyncPayload,
+  SyncTexTarget,
+  TexDiagnostic,
   ToolMode,
   ZoomRect,
 } from './types';
@@ -73,6 +83,7 @@ import {
 import { MarkdownNotes } from './components/MarkdownNotes';
 import { TeleprompterModal } from './components/TeleprompterModal';
 import { AnalyticsModal } from './components/AnalyticsModal';
+import { AccessibilityPanel } from './components/AccessibilityPanel';
 import { SelfUpdateModal } from './components/SelfUpdateModal';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -147,6 +158,163 @@ function computeZoomRect(
   nx0 = Math.max(0, Math.min(1 - nextSize, nx0));
   ny0 = Math.max(0, Math.min(1 - nextSize, ny0));
   return [nx0, ny0, nx0 + nextSize, ny0 + nextSize];
+}
+
+async function extractPageMediaAndAnimations(
+  doc: pdfjsLib.PDFDocumentProxy,
+  pageNum: number,
+  pdfPath: string,
+  isDual: boolean
+): Promise<{ media: MediaOverlay[]; animations: AnimateGroup[] }> {
+  const media: MediaOverlay[] = [];
+  const animMap = new Map<
+    string,
+    { frames: Array<{ idx: number; id: string }>; rect: [number, number, number, number] }
+  >();
+
+  try {
+    const page = await doc.getPage(pageNum);
+    const vp = page.getViewport({ scale: 1 });
+    const sliceW = isDual ? vp.width / 2 : vp.width;
+    const annots = await page.getAnnotations();
+
+    for (let i = 0; i < annots.length; i++) {
+      const a = annots[i] as {
+        subtype?: string;
+        url?: string;
+        unsafeUrl?: string;
+        rect?: number[];
+        fieldName?: string;
+        id?: string;
+      };
+      if (!a.rect || a.rect.length < 4) continue;
+      const converted = vp.convertToViewportRectangle(a.rect);
+      const x0 = Math.min(converted[0], converted[2]) / sliceW;
+      const y0 = Math.min(converted[1], converted[3]) / vp.height;
+      const x1 = Math.max(converted[0], converted[2]) / sliceW;
+      const y1 = Math.max(converted[1], converted[3]) / vp.height;
+      if (x0 >= 1) continue; // skip right-hand Beamer notes half
+      const normRect: [number, number, number, number] = [
+        Math.max(0, x0),
+        Math.max(0, y0),
+        Math.min(1, x1),
+        Math.min(1, y1),
+      ];
+
+      if (a.subtype === 'Link') {
+        const rawUrl = (a.url || a.unsafeUrl || '').trim();
+        if (!rawUrl) continue;
+        const isVideoUri =
+          rawUrl.startsWith('forjaslide-video:') ||
+          /\.(mp4|webm|mov|gif)(\?.*)?$/i.test(rawUrl);
+        if (!isVideoUri) continue;
+
+        let src = rawUrl;
+        if (!/^https?:\/\//i.test(rawUrl)) {
+          try {
+            const resolved = await invoke<string>('resolve_media_path', {
+              pdfPath,
+              rawUri: rawUrl,
+            });
+            src = convertFileSrc(resolved);
+          } catch {
+            continue;
+          }
+        }
+        const isGif = /\.gif(\?.*)?$/i.test(rawUrl);
+        media.push({
+          id: `${pageNum}_media_${i}`,
+          src,
+          isGif,
+          rect: normRect,
+        });
+      } else if (a.subtype === 'Widget') {
+        const key = (a.fieldName || a.id || '').trim();
+        const m = key.match(/^(.+)\.(\d+)$/);
+        if (m) {
+          const animId = m[1];
+          const frameIdx = parseInt(m[2], 10);
+          const existing = animMap.get(animId);
+          if (existing) {
+            existing.frames.push({ idx: frameIdx, id: a.id || key });
+          } else {
+            animMap.set(animId, {
+              frames: [{ idx: frameIdx, id: a.id || key }],
+              rect: normRect,
+            });
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore annotation extraction errors
+  }
+
+  const animations: AnimateGroup[] = [];
+  animMap.forEach((val, id) => {
+    val.frames.sort((a, b) => a.idx - b.idx);
+    if (val.frames.length > 1) {
+      animations.push({
+        id,
+        frameIds: val.frames.map((f) => f.id),
+        rect: val.rect,
+      });
+    }
+  });
+
+  return { media, animations };
+}
+
+function getLogicalFrame(frames: LogicalFrame[], page: number): LogicalFrame | null {
+  return frames.find((f) => page >= f.firstPage && page <= f.lastPage) ?? null;
+}
+
+async function buildLogicalFrames(
+  doc: pdfjsLib.PDFDocumentProxy,
+  navInfo: BeamerNavInfo | null
+): Promise<LogicalFrame[]> {
+  if (navInfo && navInfo.frames.length > 0) {
+    return navInfo.frames.map(([firstPage, lastPage], idx) => ({
+      index: idx + 1,
+      firstPage,
+      lastPage,
+      title: `Frame ${idx + 1}`,
+      isBackup: navInfo.appendix_start !== null && firstPage >= navInfo.appendix_start,
+    }));
+  }
+
+  try {
+    const labels = await doc.getPageLabels();
+    if (labels && labels.length === doc.numPages) {
+      const grouped: LogicalFrame[] = [];
+      for (let p = 1; p <= doc.numPages; p++) {
+        const lbl = (labels[p - 1] || '').trim();
+        const prev = grouped[grouped.length - 1];
+        if (prev && lbl && prev.title === lbl) {
+          prev.lastPage = p;
+        } else {
+          grouped.push({
+            index: grouped.length + 1,
+            firstPage: p,
+            lastPage: p,
+            title: lbl || `Frame ${grouped.length + 1}`,
+            isBackup: false,
+          });
+        }
+      }
+      if (grouped.length > 0) return grouped;
+    }
+  } catch {
+    // fallback below
+  }
+
+  return Array.from({ length: doc.numPages }, (_, i) => ({
+    index: i + 1,
+    firstPage: i + 1,
+    lastPage: i + 1,
+    title: `Frame ${i + 1}`,
+    isBackup: false,
+  }));
 }
 
 async function extractPdfOutline(doc: pdfjsLib.PDFDocumentProxy): Promise<OutlineSection[]> {
@@ -246,6 +414,17 @@ export default function App() {
   const [audWhite, setAudWhite] = useState(false);
   const [audLaser, setAudLaser] = useState<{ x: number; y: number } | null>(null);
   const [audStrokes, setAudStrokes] = useState<Stroke[]>([]);
+  const [audMediaOverlays, setAudMediaOverlays] = useState<MediaOverlay[]>([]);
+  const [audMediaState, setAudMediaState] = useState<Record<string, MediaPlaybackState>>({});
+  const [audAnimateState, setAudAnimateState] = useState<Record<string, number>>({});
+  const audVideoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
+
+  // Presenter media & animate state
+  const [mediaOverlays, setMediaOverlays] = useState<MediaOverlay[]>([]);
+  const [mediaState, setMediaState] = useState<Record<string, MediaPlaybackState>>({});
+  const [animateGroups, setAnimateGroups] = useState<AnimateGroup[]>([]);
+  const [animatePlayback, setAnimatePlayback] = useState<Record<string, AnimatePlaybackState>>({});
+  const presenterVideoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
 
   // Presenter multi-tab state
   const [tabs, setTabs] = useState<DeckTab[]>([]);
@@ -257,6 +436,8 @@ export default function App() {
   const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
   const [selectedMonitor, setSelectedMonitor] = useState<number>(0);
   const [audienceActive, setAudienceActive] = useState(false);
+  const [singleScreenPrompt, setSingleScreenPrompt] = useState(false);
+  const [extendingDisplay, setExtendingDisplay] = useState(false);
   const [fitMode, setFitMode] = useState<FitMode>('fit');
   const [isFrozen, setIsFrozen] = useState(false);
   const [frozenPage, setFrozenPage] = useState<number | null>(null);
@@ -277,7 +458,7 @@ export default function App() {
   // Notes & Reading Guide & Teleprompter
   const [editingNotes, setEditingNotes] = useState(false);
   const [notesFontSize, setNotesFontSize] = useState(14);
-  const [guideLine, setGuideLine] = useState<number | null>(0);
+  const [noteLineIndex, setNoteLineIndex] = useState<number | null>(0);
   const [notesSavedTag, setNotesSavedTag] = useState<string | null>(null);
   const [teleprompterOpen, setTeleprompterOpen] = useState(false);
 
@@ -287,8 +468,13 @@ export default function App() {
   const [searchResults, setSearchResults] = useState<SearchMatch[]>([]);
   const [searching, setSearching] = useState(false);
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
+  const [a11yOpen, setA11yOpen] = useState(false);
 
   const [donateOpen, setDonateOpen] = useState(false);
+  const [compilingTex, setCompilingTex] = useState(false);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [syncTexToast, setSyncTexToast] = useState<string | null>(null);
+  const watchedMtimesRef = useRef<{ tex?: number; pdf?: number }>({});
   const [pixQrUrl, setPixQrUrl] = useState('');
   const [pixBrCode, setPixBrCode] = useState('');
   const [copyTag, setCopyTag] = useState<string | null>(null);
@@ -340,10 +526,31 @@ export default function App() {
   }, [isAudience, largeSlide, showThumbs]);
 
   const loadPdfIntoTab = useCallback(
-    async (path: string) => {
+    async (
+      path: string,
+      texMeta?: {
+        texPath: string;
+        engine: string;
+        diagnostics: TexDiagnostic[];
+      }
+    ) => {
       const existing = tabs.find((t) => t.pdfPath === path);
       if (existing) {
         setActiveTabId(existing.id);
+        if (texMeta) {
+          setTabs((prev) =>
+            prev.map((t) =>
+              t.id === existing.id
+                ? {
+                    ...t,
+                    texPath: texMeta.texPath,
+                    engine: texMeta.engine,
+                    diagnostics: texMeta.diagnostics,
+                  }
+                : t
+            )
+          );
+        }
         setZoomRect(null);
         return;
       }
@@ -355,16 +562,23 @@ export default function App() {
       const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       pdfDocsRef.current[id] = doc;
 
-      // Load sidecar .note.md -> fallback .pdfpc -> fallback localStorage
+      // Load .note.md vs .pdfpc (by newest mtime) -> fallback .tex \note{} -> fallback localStorage
       let customNotes: Record<number, string> = {};
       try {
-        const md = await invoke<string | null>('load_sidecar_notes', { pdfPath: path });
-        if (md) {
-          customNotes = parseNoteMd(md);
+        const res = await invoke<{ source: string; content: string } | null>(
+          'load_notes_with_priority',
+          { pdfPath: path }
+        );
+        if (res) {
+          customNotes =
+            res.source === 'pdfpc' ? parsePdfpcNotes(res.content) : parseNoteMd(res.content);
         } else {
-          const pdfpc = await invoke<string | null>('load_pdfpc_notes', { pdfPath: path });
-          if (pdfpc) {
-            customNotes = parsePdfpcNotes(pdfpc);
+          const texNotes = await invoke<{ tex_path: string; notes: Record<number, string> } | null>(
+            'load_tex_notes',
+            { pdfPath: path }
+          );
+          if (texNotes && Object.keys(texNotes.notes).length > 0) {
+            customNotes = texNotes.notes;
           } else {
             const saved = localStorage.getItem(`${NOTES_PREFIX}${name}`);
             if (saved) customNotes = JSON.parse(saved);
@@ -383,6 +597,13 @@ export default function App() {
         prevSession = null;
       }
 
+      let navInfo: BeamerNavInfo | null = null;
+      try {
+        navInfo = await invoke<BeamerNavInfo | null>('read_beamer_nav', { pdfPath: path });
+      } catch {
+        navInfo = null;
+      }
+      const logicalFrames = await buildLogicalFrames(doc, navInfo);
       const outline = await extractPdfOutline(doc);
       const session = createEmptySession();
       session.visits[1] = 1;
@@ -390,6 +611,9 @@ export default function App() {
       const newTab: DeckTab = {
         id,
         pdfPath: path,
+        texPath: texMeta?.texPath ?? null,
+        engine: texMeta?.engine ?? null,
+        diagnostics: texMeta?.diagnostics ?? [],
         pdfName: name,
         numPages: doc.numPages,
         currentPage: 1,
@@ -403,6 +627,7 @@ export default function App() {
         session,
         prevSession,
         outline,
+        logicalFrames,
       };
 
       setTabs((prev) => [...prev, newTab]);
@@ -410,9 +635,38 @@ export default function App() {
       setZoomRect(null);
       setIsFrozen(false);
       setFrozenPage(null);
-      setGuideLine(0);
+      setNoteLineIndex(0);
     },
     [tabs]
+  );
+
+  const openDeckFromPath = useCallback(
+    async (path: string) => {
+      if (path.toLowerCase().endsWith('.tex')) {
+        setCompilingTex(true);
+        try {
+          const res = await invoke<CompileTexResult>('compile_tex_deck', { texPath: path });
+          if (res.diagnostics.some((d) => d.severity === 'error')) {
+            setDiagnosticsOpen(true);
+          }
+          if (res.pdf_path) {
+            await loadPdfIntoTab(res.pdf_path, {
+              texPath: res.tex_root,
+              engine: res.engine,
+              diagnostics: res.diagnostics,
+            });
+          }
+        } catch (err) {
+          setSyncTexToast(`Erro ao compilar .tex: ${String(err)}`);
+          window.setTimeout(() => setSyncTexToast(null), 3500);
+        } finally {
+          setCompilingTex(false);
+        }
+      } else {
+        await loadPdfIntoTab(path);
+      }
+    },
+    [loadPdfIntoTab]
   );
 
   // Audience PDF loader
@@ -434,8 +688,11 @@ export default function App() {
       invoke<MonitorInfo[]>('list_monitors')
         .then((list) => {
           setMonitors((prev) => {
-            if (!isInitial && list.length > prev.length && list.length > 1) {
-              setSelectedMonitor(list.length - 1);
+            const external = list.find((m) => !m.is_presenter);
+            if (!isInitial && list.length > prev.length && external) {
+              setSelectedMonitor(external.index);
+            } else if (isInitial && external) {
+              setSelectedMonitor(external.index);
             } else if (isInitial && list.length > 1) {
               setSelectedMonitor(1);
             }
@@ -450,7 +707,7 @@ export default function App() {
 
     invoke<string | null>('get_initial_pdf_arg')
       .then((arg) => {
-        if (arg) void loadPdfIntoTab(arg);
+        if (arg) void openDeckFromPath(arg);
       })
       .catch(() => {});
 
@@ -464,6 +721,124 @@ export default function App() {
     return () => window.clearInterval(pollId);
   }, [isAudience]);
 
+  // Reload PDF in place preserving currentPage, notes, timer and ink
+  const reloadActivePdfInPlace = useCallback(
+    async (tabId: string, pdfPathToLoad: string) => {
+      try {
+        const bytes = await invoke<number[]>('read_pdf_bytes', { path: pdfPathToLoad });
+        const doc = await pdfjsLib.getDocument({ data: new Uint8Array(bytes) }).promise;
+        const prevDoc = pdfDocsRef.current[tabId];
+        pdfDocsRef.current[tabId] = doc;
+        void prevDoc?.destroy();
+        delete textCacheRef.current[tabId];
+
+        let navInfo: BeamerNavInfo | null = null;
+        try {
+          navInfo = await invoke<BeamerNavInfo | null>('read_beamer_nav', {
+            pdfPath: pdfPathToLoad,
+          });
+        } catch {
+          navInfo = null;
+        }
+        const logicalFrames = await buildLogicalFrames(doc, navInfo);
+        const outline = await extractPdfOutline(doc);
+
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.id === tabId
+              ? {
+                  ...t,
+                  numPages: doc.numPages,
+                  currentPage: Math.max(1, Math.min(doc.numPages, t.currentPage)),
+                  logicalFrames,
+                  outline,
+                }
+              : t
+          )
+        );
+      } catch {
+        // ignore transient read error during write
+      }
+    },
+    []
+  );
+
+  // File Watcher (1s mtime polling on .tex and .pdf)
+  useEffect(() => {
+    if (isAudience || !activeTab) return;
+    let cancelled = false;
+
+    const initMtimes = async () => {
+      watchedMtimesRef.current = {
+        tex: activeTab.texPath
+          ? await invoke<number>('get_file_mtime', { path: activeTab.texPath }).catch(() => undefined)
+          : undefined,
+        pdf: await invoke<number>('get_file_mtime', { path: activeTab.pdfPath }).catch(
+          () => undefined
+        ),
+      };
+    };
+    void initMtimes();
+
+    const id = window.setInterval(async () => {
+      if (cancelled || compilingTex) return;
+      if (activeTab.texPath) {
+        const texMtime = await invoke<number>('get_file_mtime', {
+          path: activeTab.texPath,
+        }).catch(() => undefined);
+        if (
+          texMtime !== undefined &&
+          watchedMtimesRef.current.tex !== undefined &&
+          texMtime > watchedMtimesRef.current.tex
+        ) {
+          watchedMtimesRef.current.tex = texMtime;
+          setCompilingTex(true);
+          try {
+            const res = await invoke<CompileTexResult>('compile_tex_deck', {
+              texPath: activeTab.texPath,
+            });
+            setTabs((prev) =>
+              prev.map((t) =>
+                t.id === activeTab.id
+                  ? { ...t, engine: res.engine, diagnostics: res.diagnostics }
+                  : t
+              )
+            );
+            if (res.diagnostics.some((d) => d.severity === 'error')) {
+              setDiagnosticsOpen(true);
+            }
+            if (res.pdf_path) {
+              await reloadActivePdfInPlace(activeTab.id, res.pdf_path);
+              watchedMtimesRef.current.pdf = await invoke<number>('get_file_mtime', {
+                path: res.pdf_path,
+              }).catch(() => undefined);
+            }
+          } finally {
+            setCompilingTex(false);
+          }
+          return;
+        }
+      }
+
+      const pdfMtime = await invoke<number>('get_file_mtime', {
+        path: activeTab.pdfPath,
+      }).catch(() => undefined);
+      if (
+        pdfMtime !== undefined &&
+        watchedMtimesRef.current.pdf !== undefined &&
+        pdfMtime > watchedMtimesRef.current.pdf
+      ) {
+        watchedMtimesRef.current.pdf = pdfMtime;
+        await reloadActivePdfInPlace(activeTab.id, activeTab.pdfPath);
+      }
+    }, 1000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [isAudience, activeTab?.id, activeTab?.texPath, activeTab?.pdfPath, compilingTex, reloadActivePdfInPlace]);
+
   // Timer & rehearsal session tick (1s)
   useEffect(() => {
     if (isAudience || !timerRunning || !activeTabId) return;
@@ -472,6 +847,7 @@ export default function App() {
         prev.map((t) => {
           if (t.id !== activeTabId) return t;
           const p = t.currentPage;
+          const frameIdx = getLogicalFrame(t.logicalFrames, p)?.index ?? p;
           return {
             ...t,
             elapsedSec: t.elapsedSec + 1,
@@ -480,7 +856,7 @@ export default function App() {
               totalSecs: t.session.totalSecs + 1,
               perFrame: {
                 ...t.session.perFrame,
-                [p]: (t.session.perFrame[p] || 0) + 1,
+                [frameIdx]: (t.session.perFrame[frameIdx] || 0) + 1,
               },
             },
           };
@@ -538,6 +914,8 @@ export default function App() {
           setAudStrokes(payload.strokes);
           setAudZoomRect(payload.zoomRect);
           setAudPage(payload.currentPage);
+          if (payload.mediaState) setAudMediaState(payload.mediaState);
+          if (payload.animateState) setAudAnimateState(payload.animateState);
         }
         if (payload.pdfPath && payload.pdfPath !== audPdfPathRef.current) {
           audPdfPathRef.current = payload.pdfPath;
@@ -567,6 +945,17 @@ export default function App() {
       if (e.key === 'Escape' || e.key === 'F5') {
         e.preventDefault();
         void invoke('close_audience_window');
+      } else if (
+        e.key === 'ArrowRight' ||
+        e.key === ' ' ||
+        e.key === 'PageDown' ||
+        e.key === 'Enter'
+      ) {
+        e.preventDefault();
+        void emit('audience-nav', 'next');
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp' || e.key === 'Backspace') {
+        e.preventDefault();
+        void emit('audience-nav', 'prev');
       }
     };
     window.addEventListener('keydown', onAudKey);
@@ -581,6 +970,10 @@ export default function App() {
   const buildSyncPayload = useCallback((): SyncPayload => {
     const audTargetPage = isFrozen && frozenPage ? frozenPage : activeTab?.currentPage ?? 1;
     const currentStrokes = activeTab ? activeTab.strokesByPage[audTargetPage] ?? [] : [];
+    const animOut: Record<string, number> = {};
+    Object.entries(animatePlayback).forEach(([id, st]) => {
+      animOut[id] = st.frame;
+    });
     return {
       pdfPath: activeTab?.pdfPath ?? null,
       currentPage: audTargetPage,
@@ -592,8 +985,21 @@ export default function App() {
       whiteScreen,
       laserPos: isFrozen ? null : laserPos,
       strokes: currentStrokes,
+      mediaState,
+      animateState: animOut,
     };
-  }, [activeTab, fitMode, isFrozen, frozenPage, zoomRect, blackScreen, whiteScreen, laserPos]);
+  }, [
+    activeTab,
+    fitMode,
+    isFrozen,
+    frozenPage,
+    zoomRect,
+    blackScreen,
+    whiteScreen,
+    laserPos,
+    mediaState,
+    animatePlayback,
+  ]);
 
   useEffect(() => {
     if (isAudience) return;
@@ -603,11 +1009,21 @@ export default function App() {
     const u2 = listen('audience-closed', () => {
       setAudienceActive(false);
     });
+    const u3 = listen<string>('audience-nav', (ev) => {
+      if (!activeTab) return;
+      const delta = ev.payload === 'next' ? 1 : ev.payload === 'prev' ? -1 : 0;
+      if (delta === 0) return;
+      const clamped = Math.max(1, Math.min(activeTab.numPages, activeTab.currentPage + delta));
+      if (clamped !== activeTab.currentPage) {
+        updateActiveTab((t) => ({ ...t, currentPage: clamped }));
+      }
+    });
     return () => {
       void u1.then((fn) => fn());
       void u2.then((fn) => fn());
+      void u3.then((fn) => fn());
     };
-  }, [isAudience, buildSyncPayload]);
+  }, [isAudience, buildSyncPayload, activeTab, updateActiveTab]);
 
   // Sync Presenter -> Audience
   useEffect(() => {
@@ -656,6 +1072,30 @@ export default function App() {
         );
         currentCanvasRef.current.style.width = `${Math.floor(baseSliceW * cssFitScale)}px`;
         currentCanvasRef.current.style.height = `${Math.floor(baseSliceH * cssFitScale)}px`;
+
+        const extracted = await extractPageMediaAndAnimations(
+          activeDoc,
+          activeTab.currentPage,
+          activeTab.pdfPath,
+          useDual
+        );
+        if (!cancelled) {
+          setMediaOverlays(extracted.media);
+          setAnimateGroups(extracted.animations);
+          setAnimatePlayback((prev) => {
+            const next: Record<string, AnimatePlaybackState> = {};
+            for (const g of extracted.animations) {
+              next[g.id] = prev[g.id] ?? {
+                frame: 0,
+                total: g.frameIds.length,
+                playing: false,
+                mode: 'loop',
+                dir: 1,
+              };
+            }
+            return next;
+          });
+        }
         if (useDual && notesCanvasRef.current) {
           await renderPdfSlice(
             activeDoc,
@@ -725,6 +1165,18 @@ export default function App() {
         );
         audienceCanvasRef.current.style.width = `${Math.floor(baseSliceW * fitScale)}px`;
         audienceCanvasRef.current.style.height = `${Math.floor(baseSliceH * fitScale)}px`;
+
+        if (audPdfPathRef.current) {
+          const extracted = await extractPageMediaAndAnimations(
+            audPdfDoc,
+            audPage,
+            audPdfPathRef.current,
+            useDual
+          );
+          if (!cancelled) {
+            setAudMediaOverlays(extracted.media);
+          }
+        }
       }
     })();
     return () => {
@@ -738,17 +1190,22 @@ export default function App() {
       const clamped = Math.max(1, Math.min(activeTab.numPages, next));
       if (clamped !== activeTab.currentPage) {
         setZoomRect(null);
-        setGuideLine(0);
+        setNoteLineIndex(0);
+        const prevFrameIdx = getLogicalFrame(activeTab.logicalFrames, activeTab.currentPage)?.index;
+        const nextFrameIdx = getLogicalFrame(activeTab.logicalFrames, clamped)?.index ?? clamped;
         updateActiveTab((t) => ({
           ...t,
           currentPage: clamped,
-          session: {
-            ...t.session,
-            visits: {
-              ...t.session.visits,
-              [clamped]: (t.session.visits[clamped] || 0) + 1,
-            },
-          },
+          session:
+            nextFrameIdx !== prevFrameIdx
+              ? {
+                  ...t.session,
+                  visits: {
+                    ...t.session.visits,
+                    [nextFrameIdx]: (t.session.visits[nextFrameIdx] || 0) + 1,
+                  },
+                }
+              : t.session,
         }));
       }
     },
@@ -766,16 +1223,24 @@ export default function App() {
     });
   }, [activeTab?.currentPage]);
 
+  const launchAudienceOnMonitor = useCallback(async (monIdx: number) => {
+    await invoke('open_audience_window', { monitorIndex: monIdx });
+    setAudienceActive(true);
+    setTimerRunning(true);
+  }, []);
+
   const toggleAudience = useCallback(async () => {
     if (audienceActive) {
       await invoke('close_audience_window');
       setAudienceActive(false);
     } else {
-      await invoke('open_audience_window', { monitorIndex: selectedMonitor });
-      setAudienceActive(true);
-      setTimerRunning(true);
+      if (monitors.length <= 1) {
+        setSingleScreenPrompt(true);
+        return;
+      }
+      await launchAudienceOnMonitor(selectedMonitor);
     }
-  }, [audienceActive, selectedMonitor]);
+  }, [audienceActive, selectedMonitor, monitors.length, launchAudienceOnMonitor]);
 
   const toggleBookmark = useCallback(() => {
     if (!activeTab) return;
@@ -879,11 +1344,11 @@ export default function App() {
         e.preventDefault();
         const lines = splitNoteLines(activeTab?.customNotes[activeTab.currentPage] || '');
         if (lines.length > 0) {
-          setGuideLine((g) => Math.min(lines.length - 1, (g ?? -1) + 1));
+          setNoteLineIndex((g) => Math.min(lines.length - 1, (g ?? -1) + 1));
         }
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setGuideLine((g) => Math.max(0, (g ?? 1) - 1));
+        setNoteLineIndex((g) => Math.max(0, (g ?? 1) - 1));
       } else if (e.key === 'Home') {
         e.preventDefault();
         goPage(1);
@@ -957,11 +1422,11 @@ export default function App() {
 
   const handleOpenPdf = async () => {
     const selected = await open({
-      filters: [{ name: 'Apresentação PDF', extensions: ['pdf'] }],
+      filters: [{ name: 'Apresentação PDF ou LaTeX', extensions: ['pdf', 'tex'] }],
       multiple: false,
     });
     if (!selected || Array.isArray(selected)) return;
-    await loadPdfIntoTab(selected);
+    await openDeckFromPath(selected);
   };
 
   const handleImportPdfpc = async () => {
@@ -1013,6 +1478,38 @@ export default function App() {
     const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
     const { x, y } = toSlideCoords(nx, ny, zoomRect);
+
+    // Ctrl/Cmd+Click: SyncTeX inverse search
+    if ((e.ctrlKey || e.metaKey) && activeDoc) {
+      e.preventDefault();
+      void (async () => {
+        try {
+          const page = await activeDoc.getPage(activeTab.currentPage);
+          const vp = page.getViewport({ scale: 1 });
+          const sliceW = isDualActive ? vp.width / 2 : vp.width;
+          const xPt = x * sliceW;
+          const yPt = y * vp.height;
+          const target = await invoke<SyncTexTarget | null>('synctex_inverse', {
+            pdfPath: activeTab.pdfPath,
+            page: activeTab.currentPage,
+            x: xPt,
+            y: yPt,
+          });
+          if (target) {
+            setSyncTexToast(`SyncTeX: ${target.file.split(/[\\/]/).pop()}:${target.line}`);
+            window.setTimeout(() => setSyncTexToast(null), 3000);
+            await invoke('open_tex_at_line', { file: target.file, line: target.line });
+          } else {
+            setSyncTexToast('SyncTeX: ponto sem correspondência (.synctex.gz ausente?)');
+            window.setTimeout(() => setSyncTexToast(null), 2600);
+          }
+        } catch (err) {
+          setSyncTexToast(`SyncTeX erro: ${String(err)}`);
+          window.setTimeout(() => setSyncTexToast(null), 3000);
+        }
+      })();
+      return;
+    }
 
     if (tool === 'none' && zoomRect) {
       panningRef.current = { lastX: e.clientX, lastY: e.clientY };
@@ -1111,6 +1608,59 @@ export default function App() {
     });
   };
 
+  // Sync Audience <video> elements with audMediaState
+  useEffect(() => {
+    if (!isAudience) return;
+    audMediaOverlays.forEach((m) => {
+      if (m.isGif) return;
+      const vid = audVideoRefs.current[m.id];
+      const st = audMediaState[m.id];
+      if (!vid || !st) return;
+      if (Math.abs(vid.currentTime - st.time) > 0.4) {
+        vid.currentTime = st.time;
+      }
+      if (st.playing && vid.paused) {
+        void vid.play().catch(() => {});
+      } else if (!st.playing && !vid.paused) {
+        vid.pause();
+      }
+    });
+  }, [isAudience, audMediaOverlays, audMediaState]);
+
+  // Animate widget playback loop (Presenter)
+  useEffect(() => {
+    if (isAudience) return;
+    const anyPlaying = Object.values(animatePlayback).some((a) => a.playing);
+    if (!anyPlaying) return;
+    const id = window.setInterval(() => {
+      setAnimatePlayback((prev) => {
+        const next: Record<string, AnimatePlaybackState> = {};
+        for (const [k, st] of Object.entries(prev)) {
+          if (!st.playing || st.total <= 1) {
+            next[k] = st;
+            continue;
+          }
+          if (st.mode === 'loop') {
+            next[k] = { ...st, frame: (st.frame + 1) % st.total };
+          } else {
+            let nf = st.frame + st.dir;
+            let nd = st.dir;
+            if (nf >= st.total) {
+              nf = Math.max(0, st.total - 2);
+              nd = -1;
+            } else if (nf < 0) {
+              nf = Math.min(st.total - 1, 1);
+              nd = 1;
+            }
+            next[k] = { ...st, frame: nf, dir: nd };
+          }
+        }
+        return next;
+      });
+    }, 125);
+    return () => window.clearInterval(id);
+  }, [isAudience, animatePlayback]);
+
   // ==================== AUDIENCE WINDOW RENDER ====================
   if (isAudience) {
     const stackClass = `fs-canvas-stack aud-${audFitMode}`;
@@ -1124,6 +1674,37 @@ export default function App() {
         )}
         <div className={stackClass}>
           <canvas ref={audienceCanvasRef} className="fs-slide-canvas" />
+          {audMediaOverlays.map((m) => {
+            const p0 = toViewCoords(m.rect[0], m.rect[1], audZoomRect);
+            const p1 = toViewCoords(m.rect[2], m.rect[3], audZoomRect);
+            const style: React.CSSProperties = {
+              left: `${p0.x * 100}%`,
+              top: `${p0.y * 100}%`,
+              width: `${Math.max(0, p1.x - p0.x) * 100}%`,
+              height: `${Math.max(0, p1.y - p0.y) * 100}%`,
+            };
+            return m.isGif ? (
+              <img key={m.id} src={m.src} alt="" className="fs-media-overlay" style={style} />
+            ) : (
+              <video
+                key={m.id}
+                ref={(el) => {
+                  audVideoRefs.current[m.id] = el;
+                }}
+                src={m.src}
+                className="fs-media-overlay"
+                style={style}
+                playsInline
+              />
+            );
+          })}
+          {Object.keys(audAnimateState).length > 0 && (
+            <div className="fs-anim-aud-badge">
+              {Object.entries(audAnimateState)
+                .map(([id, f]) => `${id}: ${f + 1}`)
+                .join(' · ')}
+            </div>
+          )}
           <svg className="fs-overlay-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none">
             {audStrokes.map((st, idx) => (
               <polyline
@@ -1176,8 +1757,20 @@ export default function App() {
       ? 'fs-timer-val warn'
       : 'fs-timer-val';
 
+  const currentFrame = activeTab
+    ? getLogicalFrame(activeTab.logicalFrames, currentPage)
+    : null;
+  const talkFramesCount = activeTab
+    ? activeTab.logicalFrames.filter((f) => !f.isBackup).length || activeTab.logicalFrames.length
+    : 0;
+
   const pace = activeTab
-    ? computePace(elapsedSec, targetMinutes, currentPage, numPages)
+    ? computePace(
+        elapsedSec,
+        targetMinutes,
+        currentFrame?.index ?? currentPage,
+        talkFramesCount || numPages
+      )
     : null;
 
   const isBookmarked = activeTab ? activeTab.bookmarks.includes(currentPage) : false;
@@ -1199,7 +1792,7 @@ export default function App() {
 
         <div className="fs-toolbar">
           <button type="button" className="fs-btn" onClick={handleOpenPdf}>
-            <FolderOpen size={14} /> Abrir PDF
+            <FolderOpen size={14} /> {compilingTex ? 'Compilando...' : 'Abrir PDF / .tex'}
           </button>
 
           <select
@@ -1213,7 +1806,7 @@ export default function App() {
             ) : (
               monitors.map((m) => (
                 <option key={m.index} value={m.index}>
-                  Tela {m.index + 1}: {m.width}×{m.height}
+                  Tela {m.index + 1} ({m.is_presenter ? 'Atual' : 'Projetor/Externo'}): {m.width}×{m.height}
                 </option>
               ))
             )}
@@ -1377,6 +1970,15 @@ export default function App() {
           </button>
           <button
             type="button"
+            className={`fs-btn ${a11yOpen ? 'active' : ''}`}
+            disabled={!activeTab}
+            onClick={() => setA11yOpen((v) => !v)}
+            title="Acessibilidade (WCAG 2.2)"
+          >
+            <Accessibility size={14} />
+          </button>
+          <button
+            type="button"
             className={`fs-btn ${largeSlide ? 'active' : ''}`}
             onClick={() => setLargeSlide((v) => !v)}
             title="Expandir Slide Atual (N)"
@@ -1452,7 +2054,12 @@ export default function App() {
         <section className="fs-current-pane">
           <div className="fs-pane-head">
             <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              Slide Atual {numPages > 0 ? `(${currentPage} / ${numPages})` : ''}
+              {currentFrame && activeTab && activeTab.logicalFrames.length > 0
+                ? `Frame ${currentFrame.index} / ${talkFramesCount} (Slide ${currentPage}/${numPages})`
+                : `Slide Atual ${numPages > 0 ? `(${currentPage} / ${numPages})` : ''}`}
+              {currentFrame?.isBackup && (
+                <span className="fs-badge-backup">BACKUP</span>
+              )}
               {isFrozen && (
                 <span className="fs-badge-frozen">
                   <Snowflake size={10} /> CONGELADO (Slide {frozenPage})
@@ -1574,6 +2181,179 @@ export default function App() {
                 onDoubleClick={() => setZoomRect(null)}
               >
                 <canvas ref={currentCanvasRef} className="fs-slide-canvas" />
+                {mediaOverlays.map((m) => {
+                  const p0 = toViewCoords(m.rect[0], m.rect[1], zoomRect);
+                  const p1 = toViewCoords(m.rect[2], m.rect[3], zoomRect);
+                  const st = mediaState[m.id] || { playing: false, time: 0 };
+                  const style: React.CSSProperties = {
+                    left: `${p0.x * 100}%`,
+                    top: `${p0.y * 100}%`,
+                    width: `${Math.max(0, p1.x - p0.x) * 100}%`,
+                    height: `${Math.max(0, p1.y - p0.y) * 100}%`,
+                  };
+                  return (
+                    <div
+                      key={m.id}
+                      className="fs-media-overlay-wrap"
+                      style={style}
+                      onMouseDown={(e) => e.stopPropagation()}
+                    >
+                      {m.isGif ? (
+                        <img src={m.src} alt="" className="fs-media-overlay" />
+                      ) : (
+                        <>
+                          <video
+                            ref={(el) => {
+                              presenterVideoRefs.current[m.id] = el;
+                            }}
+                            src={m.src}
+                            className="fs-media-overlay"
+                            playsInline
+                            onTimeUpdate={(e) => {
+                              const cur = e.currentTarget.currentTime;
+                              setMediaState((prev) => ({
+                                ...prev,
+                                [m.id]: {
+                                  playing: !e.currentTarget.paused,
+                                  time: cur,
+                                },
+                              }));
+                            }}
+                          />
+                          <div className="fs-media-controls">
+                            <button
+                              type="button"
+                              className="fs-btn"
+                              style={{ padding: '2px 6px', fontSize: 10 }}
+                              onClick={() => {
+                                const vid = presenterVideoRefs.current[m.id];
+                                if (!vid) return;
+                                if (vid.paused) {
+                                  void vid.play();
+                                  setMediaState((prev) => ({
+                                    ...prev,
+                                    [m.id]: { playing: true, time: vid.currentTime },
+                                  }));
+                                } else {
+                                  vid.pause();
+                                  setMediaState((prev) => ({
+                                    ...prev,
+                                    [m.id]: { playing: false, time: vid.currentTime },
+                                  }));
+                                }
+                              }}
+                            >
+                              {st.playing ? 'Pause' : 'Play'}
+                            </button>
+                            <input
+                              type="range"
+                              min={0}
+                              max={presenterVideoRefs.current[m.id]?.duration || 100}
+                              step={0.1}
+                              value={st.time}
+                              onChange={(e) => {
+                                const t = Number(e.target.value);
+                                const vid = presenterVideoRefs.current[m.id];
+                                if (vid) vid.currentTime = t;
+                                setMediaState((prev) => ({
+                                  ...prev,
+                                  [m.id]: { playing: st.playing, time: t },
+                                }));
+                              }}
+                              style={{ flex: 1 }}
+                            />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+                {animateGroups.length > 0 && (
+                  <div
+                    className="fs-anim-controls"
+                    onMouseDown={(e) => e.stopPropagation()}
+                  >
+                    {animateGroups.map((g) => {
+                      const st = animatePlayback[g.id] || {
+                        frame: 0,
+                        total: g.frameIds.length,
+                        playing: false,
+                        mode: 'loop' as const,
+                        dir: 1 as const,
+                      };
+                      return (
+                        <div key={g.id} className="fs-anim-bar">
+                          <span>
+                            Anim {g.id}: {st.frame + 1}/{st.total}
+                          </span>
+                          <button
+                            type="button"
+                            className="fs-btn"
+                            style={{ padding: '2px 6px', fontSize: 10 }}
+                            onClick={() =>
+                              setAnimatePlayback((prev) => ({
+                                ...prev,
+                                [g.id]: {
+                                  ...st,
+                                  playing: false,
+                                  frame: Math.max(0, st.frame - 1),
+                                },
+                              }))
+                            }
+                          >
+                            ◀
+                          </button>
+                          <button
+                            type="button"
+                            className={`fs-btn ${st.playing ? 'primary' : ''}`}
+                            style={{ padding: '2px 6px', fontSize: 10 }}
+                            onClick={() =>
+                              setAnimatePlayback((prev) => ({
+                                ...prev,
+                                [g.id]: { ...st, playing: !st.playing },
+                              }))
+                            }
+                          >
+                            {st.playing ? 'Pause' : 'Play'}
+                          </button>
+                          <button
+                            type="button"
+                            className="fs-btn"
+                            style={{ padding: '2px 6px', fontSize: 10 }}
+                            onClick={() =>
+                              setAnimatePlayback((prev) => ({
+                                ...prev,
+                                [g.id]: {
+                                  ...st,
+                                  playing: false,
+                                  frame: Math.min(st.total - 1, st.frame + 1),
+                                },
+                              }))
+                            }
+                          >
+                            ▶
+                          </button>
+                          <button
+                            type="button"
+                            className="fs-btn"
+                            style={{ padding: '2px 6px', fontSize: 10 }}
+                            onClick={() =>
+                              setAnimatePlayback((prev) => ({
+                                ...prev,
+                                [g.id]: {
+                                  ...st,
+                                  mode: st.mode === 'loop' ? 'bounce' : 'loop',
+                                },
+                              }))
+                            }
+                          >
+                            {st.mode === 'loop' ? 'Loop' : 'Bounce'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
                 <svg className="fs-overlay-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none">
                   {currentStrokes.map((st, idx) => (
                     <polyline
@@ -1743,7 +2523,7 @@ export default function App() {
                         type="button"
                         className="fs-btn"
                         style={{ padding: '2px 5px' }}
-                        onClick={() => setGuideLine((g) => Math.max(0, (g ?? 1) - 1))}
+                        onClick={() => setNoteLineIndex((g) => Math.max(0, (g ?? 1) - 1))}
                         title="Guia de Leitura: Linha Anterior (↑)"
                       >
                         <ChevronUp size={11} />
@@ -1757,7 +2537,7 @@ export default function App() {
                             activeTab.customNotes[currentPage] || ''
                           );
                           if (lines.length > 0) {
-                            setGuideLine((g) => Math.min(lines.length - 1, (g ?? -1) + 1));
+                            setNoteLineIndex((g) => Math.min(lines.length - 1, (g ?? -1) + 1));
                           }
                         }}
                         title="Guia de Leitura: Próxima Linha (↓)"
@@ -1774,6 +2554,33 @@ export default function App() {
                     title="Importar .pdfpc ou .note.md"
                   >
                     <FileText size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    className="fs-btn"
+                    style={{ padding: '2px 6px', fontSize: 10 }}
+                    onClick={async () => {
+                      if (!activeTab) return;
+                      try {
+                        await invoke<string>('save_tex_notes', {
+                          pdfPath: activeTab.pdfPath,
+                          notes: activeTab.customNotes,
+                        });
+                        setNotesSavedTag('Salvo no .tex');
+                        window.setTimeout(() => setNotesSavedTag(null), 2200);
+                      } catch {
+                        const md = serializeNoteMd(activeTab.customNotes);
+                        await invoke('save_sidecar_notes', {
+                          pdfPath: activeTab.pdfPath,
+                          content: md,
+                        }).catch(() => {});
+                        setNotesSavedTag('Salvo em .note.md');
+                        window.setTimeout(() => setNotesSavedTag(null), 2200);
+                      }
+                    }}
+                    title="Gravar alterações de \\note{} no .tex (fallback .note.md)"
+                  >
+                    .tex
                   </button>
                   <button
                     type="button"
@@ -1811,9 +2618,9 @@ export default function App() {
                 ) : (
                   <MarkdownNotes
                     text={activeTab?.customNotes[currentPage] || ''}
-                    activeLine={guideLine}
+                    activeLine={noteLineIndex}
                     fontSize={notesFontSize}
-                    onSelectLine={(idx) => setGuideLine(idx)}
+                    onSelectLine={(idx) => setNoteLineIndex(idx)}
                   />
                 )}
               </div>
@@ -1821,6 +2628,54 @@ export default function App() {
           </div>
         </aside>
       </main>
+
+      {/* Collapsible LaTeX Diagnostics Bar */}
+      {activeTab && (activeTab.texPath || (activeTab.diagnostics?.length ?? 0) > 0) && (
+        <div className="fs-diag-bar">
+          <div
+            className="fs-diag-summary"
+            onClick={() => setDiagnosticsOpen((v) => !v)}
+          >
+            <span>
+              LaTeX ({activeTab.engine || 'pdflatex'}) ·{' '}
+              {(activeTab.diagnostics || []).filter((d) => d.severity === 'error').length} erro(s),{' '}
+              {(activeTab.diagnostics || []).filter((d) => d.severity === 'warning').length}{' '}
+              aviso(s)
+              {syncTexToast ? ` · ${syncTexToast}` : ''}
+            </span>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              {activeTab.texPath && (
+                <button
+                  type="button"
+                  className="fs-btn"
+                  style={{ padding: '2px 7px', fontSize: 10 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void openDeckFromPath(activeTab.texPath!);
+                  }}
+                >
+                  {compilingTex ? 'Compilando...' : 'Recompilar'}
+                </button>
+              )}
+              <span>{diagnosticsOpen ? '▼' : '▲'}</span>
+            </span>
+          </div>
+          {diagnosticsOpen && (
+            <div className="fs-diag-list">
+              {(activeTab.diagnostics || []).length === 0 ? (
+                <div className="fs-diag-item">Nenhum erro ou aviso no .log.</div>
+              ) : (
+                (activeTab.diagnostics || []).map((d, idx) => (
+                  <div key={idx} className={`fs-diag-item ${d.severity}`}>
+                    <strong>[{d.severity.toUpperCase()}]</strong> {d.file}
+                    {d.line ? `:${d.line}` : ''} — {d.message}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Sections Bar from PDF Outline */}
       {activeTab && activeTab.outline.length > 0 && (
@@ -1845,22 +2700,46 @@ export default function App() {
         </div>
       )}
 
-      {/* Bottom Slides Strip */}
+      {/* Bottom Logical Frames / Overview Strip */}
       {showThumbs && numPages > 0 && activeTab && (
         <div className="fs-thumbs-bar">
-          {Array.from({ length: numPages }, (_, i) => i + 1).map((p) => {
-            const bm = activeTab.bookmarks.includes(p);
-            const qm = activeTab.session.questions.includes(p);
-            const hasInk = (activeTab.strokesByPage[p]?.length ?? 0) > 0;
+          {activeTab.logicalFrames.map((fr) => {
+            const isActive = currentPage >= fr.firstPage && currentPage <= fr.lastPage;
+            const bm = activeTab.bookmarks.some(
+              (b) => b >= fr.firstPage && b <= fr.lastPage
+            );
+            const qm = activeTab.session.questions.some(
+              (q) => q >= fr.firstPage && q <= fr.lastPage
+            );
+            let hasInk = false;
+            for (let p = fr.firstPage; p <= fr.lastPage; p++) {
+              if ((activeTab.strokesByPage[p]?.length ?? 0) > 0) {
+                hasInk = true;
+                break;
+              }
+            }
+            const rangeLabel =
+              fr.firstPage === fr.lastPage
+                ? `${fr.firstPage}`
+                : `${fr.firstPage}–${fr.lastPage}`;
             return (
               <button
-                key={p}
+                key={fr.index}
                 type="button"
-                className={`fs-thumb-item ${p === currentPage ? 'active' : ''}`}
-                onClick={() => goPage(p)}
+                className={`fs-thumb-item ${isActive ? 'active' : ''} ${
+                  fr.isBackup ? 'backup' : ''
+                }`}
+                onClick={() => goPage(fr.firstPage)}
+                title={
+                  fr.isBackup
+                    ? `Backup Frame ${fr.index} (págs. ${rangeLabel})`
+                    : `Frame ${fr.index} (págs. ${rangeLabel})`
+                }
               >
                 <span>
-                  Slide {p}
+                  {fr.isBackup ? 'Backup ' : 'Frame '}
+                  {fr.index}
+                  {fr.firstPage !== fr.lastPage ? ` (${rangeLabel})` : ''}
                   {bm ? ' ★' : ''}
                   {qm ? ' ❓' : ''}
                   {hasInk ? ' ✎' : ''}
@@ -1878,17 +2757,28 @@ export default function App() {
             numPages={numPages}
             currentPage={currentPage}
             notes={activeTab.customNotes}
+            logicalFrames={activeTab.logicalFrames}
+            outline={activeTab.outline}
             onGoPage={goPage}
             onClose={() => setTeleprompterOpen(false)}
           />
           <AnalyticsModal
             open={analyticsOpen}
             numPages={numPages}
+            logicalFrames={activeTab.logicalFrames}
             targetMinutes={targetMinutes}
             session={activeTab.session}
             prevSession={activeTab.prevSession}
             onGoPage={goPage}
             onClose={() => setAnalyticsOpen(false)}
+          />
+          <AccessibilityPanel
+            open={a11yOpen}
+            pdfDoc={activeDoc}
+            pdfPath={activeTab.pdfPath}
+            texPath={activeTab.texPath}
+            onGoPage={goPage}
+            onClose={() => setA11yOpen(false)}
           />
         </>
       )}
@@ -1931,6 +2821,79 @@ export default function App() {
                   Abrir PayPal
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {singleScreenPrompt && (
+        <div
+          className="fs-modal-backdrop"
+          onClick={() => !extendingDisplay && setSingleScreenPrompt(false)}
+        >
+          <div
+            className="fs-modal"
+            style={{ maxWidth: 480 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong>Apenas 1 tela detectada (Modo Duplicar?)</strong>
+              <button
+                type="button"
+                className="fs-btn"
+                disabled={extendingDisplay}
+                onClick={() => setSingleScreenPrompt(false)}
+              >
+                <X size={13} />
+              </button>
+            </div>
+            <p style={{ fontSize: 13, lineHeight: 1.5, color: 'var(--muted)' }}>
+              Se você conectou um projetor via HDMI, o Windows pode estar no modo{' '}
+              <strong>Duplicar</strong> (<code>Win + P</code>), exibindo a mesma imagem nas duas
+              telas. Ative o modo <strong>Estender</strong> para usar a Visão do Apresentador no
+              laptop e a apresentação em tela cheia no projetor.
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="fs-btn"
+                disabled={extendingDisplay}
+                onClick={() => setSingleScreenPrompt(false)}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="fs-btn"
+                disabled={extendingDisplay}
+                onClick={async () => {
+                  setSingleScreenPrompt(false);
+                  await launchAudienceOnMonitor(0);
+                }}
+              >
+                Apresentar nesta tela (Tela Cheia)
+              </button>
+              <button
+                type="button"
+                className="fs-btn primary"
+                disabled={extendingDisplay}
+                onClick={async () => {
+                  setExtendingDisplay(true);
+                  try {
+                    const updated = await invoke<MonitorInfo[]>('enable_extend_display_mode');
+                    setMonitors(updated);
+                    const ext = updated.find((m) => !m.is_presenter);
+                    if (ext) {
+                      setSelectedMonitor(ext.index);
+                      setSingleScreenPrompt(false);
+                      await launchAudienceOnMonitor(ext.index);
+                    }
+                  } finally {
+                    setExtendingDisplay(false);
+                  }
+                }}
+              >
+                {extendingDisplay ? 'Ativando Estender...' : 'Ativar Modo Estender (Projetor)'}
+              </button>
             </div>
           </div>
         </div>
