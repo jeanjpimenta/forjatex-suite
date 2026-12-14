@@ -15,7 +15,7 @@
   {ForjaTeX App Suite Ecosystem $\cdot$ GNU GPL v3.0}
   {User Manual --- ForjaSlide}
   {Professional PDF \& \LaTeX{} Beamer Slide Presenter}
-  {Version 1.0.0}
+  {Version 1.0.8}
   {Jean Pimenta $\cdot$ \href{https://forjatex.com.br}{\color{fjsky}forjatex.com.br} $\cdot$ \href{https://github.com/jeanjpimenta/forjatex-suite}{\color{fjsky}GitHub}}
 
 \ForjaTOC{Table of Contents}
@@ -27,7 +27,7 @@
 \section{Introduction}
 \textbf{ForjaSlide} is the native PDF and Beamer slide presenter of the \textbf{ForjaTeX} ecosystem. It works seamlessly with PDFs compiled by \textbf{ForjaBeam}, \textbf{ForjaTeX IDE}, or any standard PDF generator.
 
-\section{Dual-Screen Presenter & Audience Windows}
+\section{Dual-Screen Presenter \& Audience Windows}
 \begin{enumerate}
   \item Click \textbf{Abrir PDF} (Open PDF) and choose your presentation \code{.pdf}.
   \item Select the output display in the monitor dropdown (e.g. \textbf{Tela 2} for the projector).
@@ -61,8 +61,53 @@ Fully compatible with USB/Bluetooth presentation clickers:
   \item \code{B} / \code{W}: black / white screen; \code{L}: laser; \code{P}: pen; \code{C}: clear ink; \code{R}: reset timer.
 \end{itemize}
 
+\section{Beamer Frames, Backup Slides, and Advanced Notes}
+\begin{itemize}
+  \item \textbf{Logical Frame Grouping (\code{.nav}):} reads \code{\textbackslash beamer@framepages} and \code{\textbackslash beamer@appendixpages} to track progress, Overview, and Analytics per logical frame while visually highlighting \textbf{Backup Slides}.
+  \item \textbf{Reading Guide:} step line-by-line through the current slide's notes using \code{$\uparrow$} and \code{$\downarrow$}.
+  \item \textbf{Synced Teleprompter:} continuous script across all slides with smooth scrolling, themes (Dark/Light/High Contrast), and \code{followSlides} auto-advance.
+  \item \textbf{Multi-Source Notes:} automatic \code{.pdfpc} and \code{.note.md} import plus round-trip editing of \code{\textbackslash note\{...\}} inside \code{.tex} files.
+\end{itemize}
+
+\section{Native \LaTeX{} Projects, SyncTeX, and Dynamic Media}
+\begin{itemize}
+  \item \textbf{Compilation \& File Watcher:} open \code{.tex} files directly; ForjaSlide detects \code{\% !TEX root}, selects the engine (\code{pdflatex}, \code{xelatex}, \code{lualatex}), auto-recompiles on save, and preserves slide, notes, and timer.
+  \item \textbf{Inverse SyncTeX:} \code{Ctrl/Cmd + Click} on a slide to jump straight to the corresponding line in your \code{.tex} editor.
+  \item \textbf{Videos, GIFs, and \code{animate}:} local video links (\code{.mp4}, \code{.webm}, \code{.mov}, \code{.gif}) and LaTeX \code{animate} widgets play directly on the slide in sync with the audience window.
+\end{itemize}
+
+\section{Accessibility Audit Panel (WCAG 2.2)}
+The \textbf{Accessibility} drawer audits the open PDF (\code{/StructTreeRoot}, \code{/Marked true}, \code{/Lang}, \code{/Title}, figures without \code{/Alt}, undescribed links, missing \code{/ToUnicode}, and permissions) plus an optional \code{.tex} linter (contrast $< 4.5:1$, missing \code{\textbackslash frametitle}, and headerless tables), grouped by WCAG principle with direct page-jump buttons.
+
+\section{Tablet \& Phone Remote Control (QR Code)}
+On Windows and Linux, you can use an Android tablet or phone as a \textbf{handheld presenter screen} with zero extra installation:
+\begin{enumerate}
+  \item Click the \textbf{Remote Control} (smartphone) icon in the top toolbar and start the local server.
+  \item Scan the \textbf{QR Code} with your tablet/phone camera (or enter the URL and \textbf{6-digit PIN}).
+  \item View the current slide, next slide, speaker notes, timer, change slides, and project a \textbf{touch laser pointer}.
+\end{enumerate}
+\begin{fjcallout}[Auditorium Tip]
+If venue Wi-Fi blocks device-to-device traffic (\emph{Client Isolation}), enable your phone or tablet's \textbf{Hotspot} and connect your laptop to it --- it works 100\% offline without internet.
+\end{fjcallout}
+
+\section{ForjaSlide for Android Tablets (.apk)}
+In addition to browser-based Remote Control, ForjaSlide ships as a native \textbf{Android (Tauri v2)} build on GitHub Releases and inside \textbf{ForjaTeX App Suite}:
+\begin{itemize}
+  \item \textbf{Offline Tablet Mode:} open \code{.pdf} files via the native Android document picker (Scoped Storage) with notes, Reading Guide, Teleprompter, Analytics, and WCAG 2.2 audit.
+  \item \textbf{Touch Ergonomics:} touch-friendly controls ($\ge 44\,\mathrm{px}$), Edge-to-Edge safe-area support (Android 14/15), and horizontal swipe gestures to advance or go back.
+\end{itemize}
+
+\section{Glossary}
+\begin{itemize}
+  \item \textbf{Backup Slides:} extra slides placed after \code{\textbackslash appendix} for Q\&A sessions.
+  \item \textbf{SyncTeX:} bidirectional mapping between PDF coordinates and \code{.tex} source lines.
+  \item \textbf{WCAG 2.2:} Web Content Accessibility Guidelines (Perceivable, Operable, Understandable, Robust).
+\end{itemize}
+
 \section{Version History (Changelog)}
 \begin{itemize}
+  \item \textbf{v1.0.8:} Browser Remote Control (QR Code + PIN + touch laser) and native Android (\code{.apk} for tablets) support.
+  \item \textbf{v1.0.7:} Projector monitor detection + Extend display switch; Beamer logical frames (\code{.nav}) and Backup Slides; Reading Guide; synced Teleprompter; \code{.pdfpc} and \code{\textbackslash note\{\}} round-trip; native \code{.tex} compilation + watcher + SyncTeX; synced video/GIF and \code{animate} widgets; WCAG 2.2 panel.
   \item \textbf{v1.0.0:} Initial release with presenter view, multi-monitor audience window, automatic \code{pgfpages} detection, next-slide preview, laser pointer, pen ink, black/white screen, timer, and slide thumbnails.
 \end{itemize}
 

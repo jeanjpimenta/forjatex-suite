@@ -5,6 +5,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import QRCode from 'qrcode';
 import {
   Accessibility,
   BarChart3,
@@ -34,6 +35,7 @@ import {
   RotateCcw,
   ScrollText,
   Search,
+  Smartphone,
   Snowflake,
   Square,
   Sun,
@@ -60,6 +62,8 @@ import {
   MediaPlaybackState,
   MonitorInfo,
   OutlineSection,
+  RemoteCommandPayload,
+  RemoteStatus,
   SearchMatch,
   SessionData,
   Stroke,
@@ -84,6 +88,7 @@ import { MarkdownNotes } from './components/MarkdownNotes';
 import { TeleprompterModal } from './components/TeleprompterModal';
 import { AnalyticsModal } from './components/AnalyticsModal';
 import { AccessibilityPanel } from './components/AccessibilityPanel';
+import { RemoteControlModal } from './components/RemoteControlModal';
 import { SelfUpdateModal } from './components/SelfUpdateModal';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -469,6 +474,23 @@ export default function App() {
   const [searching, setSearching] = useState(false);
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const [a11yOpen, setA11yOpen] = useState(false);
+  const [remoteOpen, setRemoteOpen] = useState(false);
+  const [remoteStatus, setRemoteStatus] = useState<RemoteStatus>({
+    running: false,
+    port: 0,
+    lanIp: '127.0.0.1',
+    url: '',
+    pin: '',
+    clients: 0,
+  });
+  const [remoteQrUrl, setRemoteQrUrl] = useState('');
+  const [remoteLoading, setRemoteLoading] = useState(false);
+  const [remoteError, setRemoteError] = useState<string | null>(null);
+  const [isMobile, setIsMobile] = useState<boolean>(false);
+  const mobileFileInputRef = useRef<HTMLInputElement | null>(null);
+  const touchSwipeStartXRef = useRef<number | null>(null);
+  const remoteImgVersionRef = useRef(0);
+  const lastRemoteSlideKeyRef = useRef('');
 
   const [donateOpen, setDonateOpen] = useState(false);
   const [compilingTex, setCompilingTex] = useState(false);
@@ -532,7 +554,8 @@ export default function App() {
         texPath: string;
         engine: string;
         diagnostics: TexDiagnostic[];
-      }
+      },
+      overrideBytes?: Uint8Array
     ) => {
       const existing = tabs.find((t) => t.pdfPath === path);
       if (existing) {
@@ -555,8 +578,9 @@ export default function App() {
         return;
       }
 
-      const bytes = await invoke<number[]>('read_pdf_bytes', { path });
-      const data = new Uint8Array(bytes);
+      const data = overrideBytes
+        ? overrideBytes
+        : new Uint8Array(await invoke<number[]>('read_pdf_bytes', { path }));
       const doc = await pdfjsLib.getDocument({ data }).promise;
       const name = path.split(/[\\/]/).pop() || path;
       const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -701,6 +725,12 @@ export default function App() {
         })
         .catch(() => {});
     };
+
+    invoke<{ os: string; isMobile: boolean }>('get_platform_info')
+      .then((info) => {
+        if (info?.isMobile) setIsMobile(true);
+      })
+      .catch(() => {});
 
     refreshMonitors(true);
     const pollId = window.setInterval(() => refreshMonitors(false), 4000);
@@ -1223,6 +1253,138 @@ export default function App() {
     });
   }, [activeTab?.currentPage]);
 
+  const startRemoteServer = useCallback(async () => {
+    setRemoteLoading(true);
+    setRemoteError(null);
+    try {
+      const st = await invoke<RemoteStatus>('start_remote_server');
+      setRemoteStatus(st);
+      lastRemoteSlideKeyRef.current = '';
+      if (st.url) {
+        const qr = await QRCode.toDataURL(st.url, { width: 180, margin: 1 });
+        setRemoteQrUrl(qr);
+      }
+    } catch (e) {
+      setRemoteError(String(e));
+    } finally {
+      setRemoteLoading(false);
+    }
+  }, []);
+
+  const stopRemoteServer = useCallback(async () => {
+    setRemoteLoading(true);
+    try {
+      const st = await invoke<RemoteStatus>('stop_remote_server');
+      setRemoteStatus(st);
+      setRemoteQrUrl('');
+    } catch (e) {
+      setRemoteError(String(e));
+    } finally {
+      setRemoteLoading(false);
+    }
+  }, []);
+
+  // Listen for Remote Control commands & client count changes
+  useEffect(() => {
+    if (isAudience) return;
+    const uClients = listen<number>('remote-clients-changed', (ev) => {
+      setRemoteStatus((prev) => ({ ...prev, clients: ev.payload }));
+    });
+    const uCmd = listen<RemoteCommandPayload>('remote-command', (ev) => {
+      const cmd = ev.payload;
+      if (!cmd) return;
+      if (cmd.action === 'next' && activeTab) {
+        goPage(activeTab.currentPage + 1);
+      } else if (cmd.action === 'prev' && activeTab) {
+        goPage(activeTab.currentPage - 1);
+      } else if (cmd.action === 'goPage' && typeof cmd.page === 'number') {
+        goPage(cmd.page);
+      } else if (cmd.action === 'blackout') {
+        setBlackScreen((v) => !v);
+      } else if (cmd.action === 'frozen') {
+        toggleFreeze();
+      } else if (cmd.action === 'laser' && typeof cmd.x === 'number' && typeof cmd.y === 'number') {
+        setLaserPos({ x: cmd.x, y: cmd.y });
+      } else if (cmd.action === 'laserClear') {
+        setLaserPos(null);
+      }
+    });
+    return () => {
+      void uClients.then((fn) => fn());
+      void uCmd.then((fn) => fn());
+    };
+  }, [isAudience, activeTab, goPage, toggleFreeze]);
+
+  // Push Presenter state & JPEG previews to Remote Control clients
+  useEffect(() => {
+    if (isAudience || !remoteStatus.running) return;
+    const handle = window.setTimeout(() => {
+      const page = activeTab?.currentPage ?? 1;
+      const total = activeTab?.numPages ?? 1;
+      const frames = activeTab?.logicalFrames ?? [];
+      const curFrameIdx = frames.findIndex((f) => page >= f.firstPage && page <= f.lastPage);
+      const curFrame = curFrameIdx >= 0 ? frames[curFrameIdx] : null;
+      const slideKey = `${activeTab?.id ?? 'none'}:${page}:${activeTab?.dualMode ?? 'single'}`;
+      const needImages = slideKey !== lastRemoteSlideKeyRef.current;
+
+      let currentJpegB64: string | null = null;
+      let nextJpegB64: string | null = null;
+      if (needImages) {
+        lastRemoteSlideKeyRef.current = slideKey;
+        remoteImgVersionRef.current += 1;
+        if (currentCanvasRef.current && currentCanvasRef.current.width > 0) {
+          currentJpegB64 = currentCanvasRef.current.toDataURL('image/jpeg', 0.78);
+        }
+        if (page < total && nextCanvasRef.current && nextCanvasRef.current.width > 0) {
+          nextJpegB64 = nextCanvasRef.current.toDataURL('image/jpeg', 0.7);
+        } else {
+          nextJpegB64 = '';
+        }
+      }
+
+      const payload = {
+        title: activeTab?.pdfName || 'ForjaSlide',
+        page,
+        numPages: total,
+        frameIndex: curFrameIdx >= 0 ? curFrameIdx + 1 : 0,
+        totalFrames: frames.length,
+        frameTitle: curFrame?.title || '',
+        isBackup: curFrame?.isBackup ?? false,
+        notes: activeTab?.customNotes[page] ?? '',
+        noteLineIndex,
+        blackout: blackScreen,
+        frozen: isFrozen,
+        clockText: formatClock(activeTab?.elapsedSec ?? 0),
+        timerRunning,
+        hasNextSlide: page < total,
+        version: remoteImgVersionRef.current,
+      };
+
+      invoke('update_remote_state', {
+        stateJson: JSON.stringify(payload),
+        currentJpegB64,
+        nextJpegB64,
+      }).catch(() => {});
+    }, 180);
+
+    return () => window.clearTimeout(handle);
+  }, [
+    isAudience,
+    remoteStatus.running,
+    activeTab?.id,
+    activeTab?.pdfName,
+    activeTab?.currentPage,
+    activeTab?.numPages,
+    activeTab?.dualMode,
+    activeTab?.logicalFrames,
+    activeTab?.customNotes,
+    activeTab?.elapsedSec,
+    noteLineIndex,
+    blackScreen,
+    isFrozen,
+    timerRunning,
+  ]);
+
   const launchAudienceOnMonitor = useCallback(async (monIdx: number) => {
     await invoke('open_audience_window', { monitorIndex: monIdx });
     setAudienceActive(true);
@@ -1421,12 +1583,24 @@ export default function App() {
   ]);
 
   const handleOpenPdf = async () => {
+    if (isMobile && mobileFileInputRef.current) {
+      mobileFileInputRef.current.click();
+      return;
+    }
     const selected = await open({
       filters: [{ name: 'Apresentação PDF ou LaTeX', extensions: ['pdf', 'tex'] }],
       multiple: false,
     });
     if (!selected || Array.isArray(selected)) return;
     await openDeckFromPath(selected);
+  };
+
+  const handleMobileFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const buf = new Uint8Array(await file.arrayBuffer());
+    await loadPdfIntoTab(file.name, undefined, buf);
   };
 
   const handleImportPdfpc = async () => {
@@ -1777,7 +1951,14 @@ export default function App() {
   const isQuestion = activeTab ? activeTab.session.questions.includes(currentPage) : false;
 
   return (
-    <div className="fs-shell">
+    <div className={`fs-shell ${isMobile ? 'fs-mobile' : ''}`}>
+      <input
+        ref={mobileFileInputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        style={{ display: 'none' }}
+        onChange={handleMobileFileChange}
+      />
       <header className="fs-header">
         <div className="fs-brand">
           <img src="/logo.png" alt="ForjaSlide" className="fs-logo" />
@@ -1792,25 +1973,28 @@ export default function App() {
 
         <div className="fs-toolbar">
           <button type="button" className="fs-btn" onClick={handleOpenPdf}>
-            <FolderOpen size={14} /> {compilingTex ? 'Compilando...' : 'Abrir PDF / .tex'}
+            <FolderOpen size={14} />{' '}
+            {compilingTex ? 'Compilando...' : isMobile ? 'Abrir PDF' : 'Abrir PDF / .tex'}
           </button>
 
-          <select
-            className="fs-select"
-            value={selectedMonitor}
-            onChange={(e) => setSelectedMonitor(Number(e.target.value))}
-            title="Monitor para a Janela do Público"
-          >
-            {monitors.length === 0 ? (
-              <option value={0}>Monitor Padrão</option>
-            ) : (
-              monitors.map((m) => (
-                <option key={m.index} value={m.index}>
-                  Tela {m.index + 1} ({m.is_presenter ? 'Atual' : 'Projetor/Externo'}): {m.width}×{m.height}
-                </option>
-              ))
-            )}
-          </select>
+          {!isMobile && (
+            <select
+              className="fs-select"
+              value={selectedMonitor}
+              onChange={(e) => setSelectedMonitor(Number(e.target.value))}
+              title="Monitor para a Janela do Público"
+            >
+              {monitors.length === 0 ? (
+                <option value={0}>Monitor Padrão</option>
+              ) : (
+                monitors.map((m) => (
+                  <option key={m.index} value={m.index}>
+                    Tela {m.index + 1} ({m.is_presenter ? 'Atual' : 'Projetor/Externo'}): {m.width}×{m.height}
+                  </option>
+                ))
+              )}
+            </select>
+          )}
 
           <select
             className="fs-select"
@@ -1836,14 +2020,16 @@ export default function App() {
             <option value="stretch">Escala: Stretch</option>
           </select>
 
-          <button
-            type="button"
-            className={`fs-btn ${audienceActive ? 'danger' : 'primary'}`}
-            onClick={toggleAudience}
-            title="Abrir/Fechar Janela do Público (F5 / Esc)"
-          >
-            <Presentation size={14} /> {audienceActive ? 'Encerrar' : 'Apresentar (F5)'}
-          </button>
+          {!isMobile && (
+            <button
+              type="button"
+              className={`fs-btn ${audienceActive ? 'danger' : 'primary'}`}
+              onClick={toggleAudience}
+              title="Abrir/Fechar Janela do Público (F5 / Esc)"
+            >
+              <Presentation size={14} /> {audienceActive ? 'Encerrar' : 'Apresentar (F5)'}
+            </button>
+          )}
 
           <button
             type="button"
@@ -1976,6 +2162,19 @@ export default function App() {
             title="Acessibilidade (WCAG 2.2)"
           >
             <Accessibility size={14} />
+          </button>
+          <button
+            type="button"
+            className={`fs-btn ${remoteStatus.running ? 'active' : ''}`}
+            onClick={() => setRemoteOpen(true)}
+            title="Controle Remoto (Tablet / Celular)"
+          >
+            <Smartphone size={14} />
+            {remoteStatus.running && remoteStatus.clients > 0 && (
+              <span style={{ fontSize: 10, fontWeight: 700, color: '#22c55e' }}>
+                {remoteStatus.clients}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -2140,7 +2339,26 @@ export default function App() {
             </div>
           )}
 
-          <div className="fs-canvas-box" ref={canvasBoxRef}>
+          <div
+            className="fs-canvas-box"
+            ref={canvasBoxRef}
+            onTouchStart={(e) => {
+              if (!isMobile || e.touches.length !== 1) return;
+              touchSwipeStartXRef.current = e.touches[0].clientX;
+            }}
+            onTouchEnd={(e) => {
+              if (!isMobile || touchSwipeStartXRef.current === null || !activeTab || zoomRect) return;
+              if (tool !== 'laser') {
+                touchSwipeStartXRef.current = null;
+                return;
+              }
+              const endX = e.changedTouches[0]?.clientX;
+              const dx = typeof endX === 'number' ? endX - touchSwipeStartXRef.current : 0;
+              touchSwipeStartXRef.current = null;
+              if (dx < -60) goPage(activeTab.currentPage + 1);
+              else if (dx > 60) goPage(activeTab.currentPage - 1);
+            }}
+          >
             {!activeTab ? (
               <div style={{ textAlign: 'center', color: 'var(--muted)', padding: 24 }}>
                 <Monitor size={42} style={{ opacity: 0.45, marginBottom: 10 }} />
@@ -2782,6 +3000,17 @@ export default function App() {
           />
         </>
       )}
+
+      <RemoteControlModal
+        open={remoteOpen}
+        status={remoteStatus}
+        qrDataUrl={remoteQrUrl}
+        loading={remoteLoading}
+        error={remoteError}
+        onStart={startRemoteServer}
+        onStop={stopRemoteServer}
+        onClose={() => setRemoteOpen(false)}
+      />
 
       {donateOpen && (
         <div className="fs-modal-backdrop" onClick={() => setDonateOpen(false)}>

@@ -15,7 +15,7 @@
   {Ecossistema ForjaTeX App Suite $\cdot$ GNU GPL v3.0}
   {Manual do Usuário --- ForjaSlide}
   {Apresentador Profissional de Slides PDF e \LaTeX{} Beamer}
-  {Versão 1.0.0}
+  {Versão 1.0.8}
   {Jean Pimenta $\cdot$ \href{https://forjatex.com.br}{\color{fjsky}forjatex.com.br} $\cdot$ \href{https://github.com/jeanjpimenta/forjatex-suite}{\color{fjsky}GitHub}}
 
 \ForjaTOC{Sumário}
@@ -61,8 +61,53 @@ Compatível com passadores de slide USB/Bluetooth:
   \item \code{B} / \code{W}: tela preta / branca; \code{L}: laser; \code{P}: caneta; \code{C}: limpar traços; \code{R}: reiniciar cronômetro.
 \end{itemize}
 
+\section{Frames Beamer, Backup Slides e Notas Avançadas}
+\begin{itemize}
+  \item \textbf{Agrupamento Lógico (\code{.nav}):} lê \code{\textbackslash beamer@framepages} e \code{\textbackslash beamer@appendixpages} para contabilizar a barra de progresso, a visão Overview e o Analytics por frame lógico, destacando visualmente os \textbf{Backup Slides}.
+  \item \textbf{Reading Guide:} navegue linha a linha pelas notas do slide atual com as setas \code{$\uparrow$} e \code{$\downarrow$}.
+  \item \textbf{Teleprompter Sincronizado:} roteiro contínuo de toda a palestra com rolagem suave, temas (Escuro/Claro/Alto Contraste) e opção \code{followSlides} para avançar o slide automaticamente.
+  \item \textbf{Múltiplas Fontes de Notas:} importação automática de arquivos \code{.pdfpc}, arquivos \code{.note.md} e edição round-trip de \code{\textbackslash note\{...\}} diretamente no arquivo \code{.tex}.
+\end{itemize}
+
+\section{Projetos \LaTeX{} Nativos, SyncTeX e Mídia Dinâmica}
+\begin{itemize}
+  \item \textbf{Compilação \& File Watcher:} abra arquivos \code{.tex} diretamente; o ForjaSlide detecta \code{\% !TEX root}, escolhe a engine (\code{pdflatex}, \code{xelatex}, \code{lualatex}), recompila automaticamente ao salvar e preserva o slide, notas e cronômetro.
+  \item \textbf{SyncTeX Inverso:} segure \code{Ctrl/Cmd + Clique} sobre o slide para abrir o editor na linha exata do \code{.tex}.
+  \item \textbf{Vídeos, GIFs e Pacote \code{animate}:} links de vídeo locais (\code{.mp4}, \code{.webm}, \code{.mov}, \code{.gif}) e animações do pacote \code{animate} são reproduzidos sobre o slide com sincronia em tempo real na janela do público.
+\end{itemize}
+
+\section{Painel de Acessibilidade (WCAG 2.2)}
+O painel lateral \textbf{Acessibilidade} audita o PDF aberto (\code{/StructTreeRoot}, \code{/Marked true}, \code{/Lang}, \code{/Title}, figuras sem \code{/Alt}, links sem descrição, fontes sem \code{/ToUnicode} e permissões) e executa linter opcional no \code{.tex} (contraste $< 4{,}5:1$, \code{\textbackslash frametitle} ausente e tabelas sem cabeçalho), agrupando os achados por princípio WCAG com salto direto para a página afetada.
+
+\section{Controle Remoto no Tablet e Celular (QR Code)}
+No Windows e Linux, você pode usar um tablet ou celular Android como \textbf{tela do apresentador na mão} sem instalar nenhum aplicativo extra:
+\begin{enumerate}
+  \item Clique no ícone de \textbf{Controle Remoto} (smartphone) na barra superior e inicie o servidor local.
+  \item Aponte a câmera do tablet/celular para o \textbf{QR Code} exibido (ou digite a URL e o \textbf{PIN de 6 dígitos}).
+  \item Acompanhe o slide atual, próximo slide, notas do orador, cronômetro, troque slides e use o \textbf{laser pointer pelo toque}.
+\end{enumerate}
+\begin{fjcallout}[Dica para Auditórios]
+Se o Wi-Fi do evento bloquear comunicação entre dispositivos (\emph{Client Isolation}), ative o \textbf{Hotspot} do próprio celular ou tablet e conecte o notebook nele --- funciona 100\% sem internet.
+\end{fjcallout}
+
+\section{ForjaSlide para Tablets Android (.apk)}
+Além do Controle Remoto via navegador, o ForjaSlide possui compilação nativa em \textbf{Android (Tauri v2)} disponível na aba \emph{Releases} do GitHub e no \textbf{ForjaTeX App Suite}:
+\begin{itemize}
+  \item \textbf{Uso Offline no Tablet:} abra arquivos \code{.pdf} diretamente pelo seletor nativo do Android (Scoped Storage), com notas, Reading Guide, Teleprompter, Analytics e auditoria WCAG 2.2.
+  \item \textbf{Ergonomia Tátil:} botões adaptados ($\ge 44\,\mathrm{px}$), suporte a \emph{Edge-to-Edge} (áreas seguras do Android 14/15) e gestos de deslize horizontal para avançar ou voltar slides.
+\end{itemize}
+
+\section{Glossário}
+\begin{itemize}
+  \item \textbf{Backup Slides:} slides extras após \code{\textbackslash appendix}, úteis para perguntas da banca ou plateia.
+  \item \textbf{SyncTeX:} mapeamento bidirecional entre a posição visual no PDF e a linha no código \code{.tex}.
+  \item \textbf{WCAG 2.2:} diretrizes internacionais de acessibilidade digital (Perceptível, Operável, Compreensível e Robusto).
+\end{itemize}
+
 \section{Histórico de Versões (Changelog)}
 \begin{itemize}
+  \item \textbf{v1.0.8:} Controle Remoto via navegador (QR Code + PIN + laser por toque) e suporte nativo a Android (\code{.apk} para tablets).
+  \item \textbf{v1.0.7:} Detecção automática de monitor do projetor + modo Estender; frames lógicos Beamer (\code{.nav}) e Backup Slides; Reading Guide; Teleprompter sincronizado; notas \code{.pdfpc} e \code{\textbackslash note\{\}} round-trip; compilação \code{.tex} + watcher + SyncTeX; vídeos/GIFs e animações \code{animate} sincronizadas; painel WCAG 2.2.
   \item \textbf{v1.0.0:} Lançamento inicial com visão do apresentador, janela do público multi-monitor, detecção automática de \code{pgfpages}, próximo slide, laser, caneta, tela preta/branca, cronômetro e miniaturas.
 \end{itemize}
 

@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>ForjaSlide • Controle Remoto</title>
+  <style>
+    :root {
+      --bg: #090d16;
+      --panel: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      background: var(--bg); color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      overscroll-behavior: none;
+    }
+    .app {
+      display: flex; flex-direction: column; height: 100dvh; max-width: 1200px; margin: 0 auto;
+    }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .title-wrap { min-width: 0; flex: 1; }
+    .deck-title {
+      font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .meta-row {
+      display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); margin-top: 2px;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--warn); display: inline-block; }
+    .dot.ok { background: var(--ok); }
+    .dot.err { background: var(--err); }
+    .clock {
+      font-variant-numeric: tabular-nums; font-weight: 700; font-size: 16px; color: var(--accent);
+      background: var(--card); padding: 4px 10px; border-radius: 8px; border: 1px solid var(--border);
+    }
+    .main {
+      flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr; gap: 10px; padding: 10px;
+      overflow-y: auto;
+    }
+    @media (min-width: 768px) and (orientation: landscape) {
+      .main { grid-template-columns: 1.15fr 0.85fr; overflow: hidden; }
+      .right-col { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+    }
+    .right-col { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      padding: 8px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .card-head {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em;
+    }
+    .slide-stage {
+      position: relative; background: #000; border-radius: 8px; overflow: hidden;
+      display: flex; align-items: center; justify-content: center;
+      aspect-ratio: 16 / 9; width: 100%; touch-action: none; user-select: none;
+    }
+    .slide-stage img {
+      width: 100%; height: 100%; object-fit: contain; pointer-events: none; display: block;
+    }
+    .laser-dot {
+      position: absolute; width: 18px; height: 18px; border-radius: 999px;
+      background: radial-gradient(circle, #fff 0%, #ef4444 45%, rgba(239,68,68,0) 75%);
+      transform: translate(-50%, -50%); pointer-events: none; display: none;
+      box-shadow: 0 0 12px #ef4444;
+    }
+    .next-wrap {
+      display: flex; align-items: center; gap: 10px;
+    }
+    .next-thumb {
+      width: 132px; aspect-ratio: 16 / 9; background: #000; border-radius: 6px;
+      border: 1px solid var(--border); overflow: hidden; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 11px;
+    }
+    .next-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .notes-card { flex: 1; min-height: 140px; }
+    .notes-body {
+      flex: 1; overflow-y: auto; background: var(--bg); border: 1px solid #1e293b;
+      border-radius: 8px; padding: 10px 12px; font-size: 16px; line-height: 1.55;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    .note-line { padding: 2px 6px; border-radius: 4px; }
+    .note-line.active { background: rgba(56, 189, 248, 0.22); border-left: 3px solid var(--accent); }
+    .controls {
+      display: grid; grid-template-columns: 1.2fr 0.8fr 0.8fr 0.8fr 1.4fr; gap: 8px;
+      padding: 10px 12px; padding-bottom: max(10px, env(safe-area-inset-bottom));
+      background: var(--panel); border-top: 1px solid var(--border); flex-shrink: 0;
+    }
+    @media (max-width: 560px) {
+      .controls { grid-template-columns: repeat(4, 1fr); }
+      .btn-next { grid-column: span 2; }
+      .btn-prev { grid-column: span 2; }
+    }
+    button {
+      min-height: 50px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--card); color: var(--text); font-size: 14px; font-weight: 700;
+      cursor: pointer; touch-action: manipulation; display: inline-flex;
+      align-items: center; justify-content: center; gap: 6px; padding: 0 10px;
+    }
+    button:active { transform: scale(0.97); }
+    button.primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    button.active { background: rgba(245, 158, 11, 0.24); border-color: var(--warn); color: #fde68a; }
+    button.laser-on { background: rgba(239, 68, 68, 0.24); border-color: var(--err); color: #fecaca; }
+    .mini-btn { min-height: 30px; padding: 0 8px; font-size: 12px; border-radius: 6px; }
+    .pin-overlay {
+      position: fixed; inset: 0; background: rgba(9, 13, 22, 0.96); z-index: 50;
+      display: none; align-items: center; justify-content: center; padding: 20px;
+    }
+    .pin-box {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+      padding: 20px; width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .pin-box input {
+      min-height: 48px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg);
+      color: var(--text); font-size: 22px; text-align: center; letter-spacing: 0.25em;
+    }
+    .badge-backup {
+      background: rgba(245, 158, 11, 0.2); color: #fcd34d; padding: 1px 6px; border-radius: 999px;
+      font-size: 10px; font-weight: 700;
+    }
+    .tele-mode .slide-card, .tele-mode .next-card { display: none; }
+    .tele-mode .main { grid-template-columns: 1fr; }
+  </style>
+</head>
+<body>
+  <div class="app" id="appRoot">
+    <header class="topbar">
+      <div class="title-wrap">
+        <div class="deck-title" id="deckTitle">ForjaSlide • Controle Remoto</div>
+        <div class="meta-row">
+          <span class="dot" id="connDot"></span>
+          <span id="connText">Conectando...</span>
+          <span id="slideCounter">Slide - / -</span>
+          <span id="backupBadge" class="badge-backup" style="display:none">BACKUP</span>
+        </div>
+      </div>
+      <button type="button" class="mini-btn" id="teleBtn" title="Expandir notas">Notas</button>
+      <div class="clock" id="clockText">00:00</div>
+    </header>
+
+    <main class="main">
+      <section class="card slide-card">
+        <div class="card-head">
+          <span>Slide Atual</span>
+          <span id="laserHint">Arraste para usar o Laser</span>
+        </div>
+        <div class="slide-stage" id="slideStage">
+          <img id="curSlide" alt="Slide atual" />
+          <div class="laser-dot" id="laserDot"></div>
+        </div>
+      </section>
+
+      <div class="right-col">
+        <section class="card next-card">
+          <div class="next-wrap">
+            <div class="next-thumb" id="nextThumbBox">
+              <img id="nextSlide" alt="Próximo slide" style="display:none" />
+              <span id="noNextText">Fim</span>
+            </div>
+            <div style="min-width:0; flex:1">
+              <div class="card-head"><span>Próximo Slide</span></div>
+              <div id="frameTitle" style="font-size:13px; color:var(--text); margin-top:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">—</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card notes-card">
+          <div class="card-head">
+            <span>Notas do Orador</span>
+            <div style="display:flex; gap:6px">
+              <button type="button" class="mini-btn" id="fontDown">A-</button>
+              <button type="button" class="mini-btn" id="fontUp">A+</button>
+            </div>
+          </div>
+          <div class="notes-body" id="notesBody">Sem notas para este slide.</div>
+        </section>
+      </div>
+    </main>
+
+    <footer class="controls">
+      <button type="button" class="btn-prev" id="prevBtn">◀ Anterior</button>
+      <button type="button" id="blackoutBtn">Tela Preta</button>
+      <button type="button" id="freezeBtn">Congelar</button>
+      <button type="button" id="laserToggleBtn" class="laser-on">Laser</button>
+      <button type="button" class="primary btn-next" id="nextBtn">Próximo ▶</button>
+    </footer>
+  </div>
+
+  <div class="pin-overlay" id="pinOverlay">
+    <form class="pin-box" id="pinForm">
+      <strong style="font-size:16px">Conectar ao ForjaSlide</strong>
+      <span style="font-size:12px; color:var(--muted)">Digite o PIN de 6 dígitos exibido no computador:</span>
+      <input id="pinInput" type="tel" inputmode="numeric" maxlength="6" placeholder="000000" required />
+      <button type="submit" class="primary">Conectar</button>
+      <span id="pinErr" style="font-size:12px; color:var(--err); display:none">PIN inválido. Tente novamente.</span>
+    </form>
+  </div>
+
+  <script>
+    const qs = new URLSearchParams(location.search);
+    let pin = qs.get('pin') || localStorage.getItem('fs_remote_pin') || '';
+    let fontSize = Number(localStorage.getItem('fs_remote_font') || 16);
+    let laserMode = true;
+    let lastVersion = -1;
+    let es = null;
+
+    const $ = (id) => document.getElementById(id);
+    $('notesBody').style.fontSize = fontSize + 'px';
+
+    function showPinPrompt(isError) {
+      $('pinOverlay').style.display = 'flex';
+      $('pinErr').style.display = isError ? 'block' : 'none';
+      $('pinInput').focus();
+    }
+
+    async function sendCmd(action, extra) {
+      if (!pin) return showPinPrompt(false);
+      try {
+        const res = await fetch('/api/cmd?pin=' + encodeURIComponent(pin), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(Object.assign({ action }, extra || {}))
+        });
+        if (res.status === 401) {
+          if (es) es.close();
+          showPinPrompt(true);
+        }
+      } catch (e) {}
+    }
+
+    function applyState(st) {
+      if (!st) return;
+      $('deckTitle').textContent = st.title || 'ForjaSlide';
+      $('clockText').textContent = st.clockText || '00:00';
+      const frameInfo = st.totalFrames ? ` • Frame ${st.frameIndex}/${st.totalFrames}` : '';
+      $('slideCounter').textContent = `Slide ${st.page || 1}/${st.numPages || 1}${frameInfo}`;
+      $('backupBadge').style.display = st.isBackup ? 'inline-block' : 'none';
+      $('frameTitle').textContent = st.frameTitle || `Slide ${st.page || 1}`;
+      $('blackoutBtn').classList.toggle('active', !!st.blackout);
+      $('freezeBtn').classList.toggle('active', !!st.frozen);
+
+      const notes = (st.notes || '').trim();
+      const body = $('notesBody');
+      if (!notes) {
+        body.textContent = 'Sem notas para este slide.';
+      } else {
+        const lines = notes.split(/\r?\n/);
+        body.innerHTML = '';
+        lines.forEach((ln, idx) => {
+          const div = document.createElement('div');
+          div.className = 'note-line' + (st.noteLineIndex === idx ? ' active' : '');
+          div.textContent = ln || ' ';
+          body.appendChild(div);
+        });
+        const activeEl = body.querySelector('.note-line.active');
+        if (activeEl) activeEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
+
+      if (st.version !== lastVersion) {
+        lastVersion = st.version;
+        $('curSlide').src = '/api/slide/current.jpg?pin=' + encodeURIComponent(pin) + '&v=' + st.version;
+        if (st.hasNextSlide) {
+          $('nextSlide').src = '/api/slide/next.jpg?pin=' + encodeURIComponent(pin) + '&v=' + st.version;
+          $('nextSlide').style.display = 'block';
+          $('noNextText').style.display = 'none';
+        } else {
+          $('nextSlide').style.display = 'none';
+          $('noNextText').style.display = 'inline';
+        }
+      }
+    }
+
+    function connectSSE() {
+      if (!pin) return showPinPrompt(false);
+      if (es) es.close();
+      $('pinOverlay').style.display = 'none';
+      $('connDot').className = 'dot';
+      $('connText').textContent = 'Conectando...';
+
+      es = new EventSource('/api/events?pin=' + encodeURIComponent(pin));
+      es.onopen = () => {
+        $('connDot').className = 'dot ok';
+        $('connText').textContent = 'Conectado';
+        localStorage.setItem('fs_remote_pin', pin);
+      };
+      es.onmessage = (ev) => {
+        try { applyState(JSON.parse(ev.data)); } catch (e) {}
+      };
+      es.onerror = () => {
+        $('connDot').className = 'dot err';
+        $('connText').textContent = 'Reconectando...';
+      };
+    }
+
+    $('pinForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      pin = $('pinInput').value.trim();
+      connectSSE();
+    });
+
+    $('prevBtn').addEventListener('click', () => sendCmd('prev'));
+    $('nextBtn').addEventListener('click', () => sendCmd('next'));
+    $('blackoutBtn').addEventListener('click', () => sendCmd('blackout'));
+    $('freezeBtn').addEventListener('click', () => sendCmd('frozen'));
+    $('teleBtn').addEventListener('click', () => {
+      $('appRoot').classList.toggle('tele-mode');
+      $('teleBtn').classList.toggle('active');
+    });
+    $('laserToggleBtn').addEventListener('click', () => {
+      laserMode = !laserMode;
+      $('laserToggleBtn').classList.toggle('laser-on', laserMode);
+      $('laserHint').textContent = laserMode ? 'Arraste para usar o Laser' : 'Deslize para trocar slide';
+    });
+    $('fontUp').addEventListener('click', () => {
+      fontSize = Math.min(30, fontSize + 2);
+      $('notesBody').style.fontSize = fontSize + 'px';
+      localStorage.setItem('fs_remote_font', String(fontSize));
+    });
+    $('fontDown').addEventListener('click', () => {
+      fontSize = Math.max(12, fontSize - 2);
+      $('notesBody').style.fontSize = fontSize + 'px';
+      localStorage.setItem('fs_remote_font', String(fontSize));
+    });
+
+    // Touch / pointer laser & swipe
+    const stage = $('slideStage');
+    const dot = $('laserDot');
+    let dragging = false;
+    let startX = 0;
+    let lastLaserSent = 0;
+
+    function normCoords(ev) {
+      const rect = stage.getBoundingClientRect();
+      const x = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+      const y = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+      return { x, y };
+    }
+
+    stage.addEventListener('pointerdown', (ev) => {
+      dragging = true;
+      startX = ev.clientX;
+      stage.setPointerCapture(ev.pointerId);
+      if (laserMode) {
+        const { x, y } = normCoords(ev);
+        dot.style.left = (x * 100) + '%';
+        dot.style.top = (y * 100) + '%';
+        dot.style.display = 'block';
+        sendCmd('laser', { x, y });
+      }
+    });
+
+    stage.addEventListener('pointermove', (ev) => {
+      if (!dragging || !laserMode) return;
+      const { x, y } = normCoords(ev);
+      dot.style.left = (x * 100) + '%';
+      dot.style.top = (y * 100) + '%';
+      const now = Date.now();
+      if (now - lastLaserSent > 45) {
+        lastLaserSent = now;
+        sendCmd('laser', { x, y });
+      }
+    });
+
+    function endPointer(ev) {
+      if (!dragging) return;
+      dragging = false;
+      if (laserMode) {
+        dot.style.display = 'none';
+        sendCmd('laserClear');
+      } else {
+        const dx = ev.clientX - startX;
+        if (dx < -45) sendCmd('next');
+        else if (dx > 45) sendCmd('prev');
+      }
+    }
+    stage.addEventListener('pointerup', endPointer);
+    stage.addEventListener('pointercancel', endPointer);
+
+    // Hardware keys / Bluetooth clicker
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
+        e.preventDefault(); sendCmd('next');
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault(); sendCmd('prev');
+      }
+    });
+
+    connectSSE();
+  </script>
+</body>
+</html>

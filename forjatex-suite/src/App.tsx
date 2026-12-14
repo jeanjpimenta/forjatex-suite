@@ -76,6 +76,8 @@ interface SuiteAppEntry {
   debFile?: string;
   appImageUrl?: string;
   appImageFile?: string;
+  apkUrl?: string;
+  apkFile?: string;
   changelog: string;
   comingSoon?: boolean;
 }
@@ -165,29 +167,33 @@ const DEFAULT_APPS: SuiteAppEntry[] = [
   {
     id: 'forjaslide',
     name: 'ForjaSlide',
-    subtitle: 'Apresentador PDF & Beamer',
+    subtitle: 'Apresentador PDF & Beamer (Win / Linux / Android)',
     description:
-      'Apresente PDFs e slides Beamer em duas telas com notas (pgfpages), próximo slide, laser, caneta e cronômetro.',
-    latestVersion: '1.0.0',
-    updatedAt: '27 de nov. de 2026',
+      'Apresente PDFs e slides Beamer em duas telas com notas (pgfpages/.pdfpc), Teleprompter, Controle Remoto no tablet/celular (QR Code), auditoria WCAG 2.2 e app Android (.apk).',
+    latestVersion: '1.0.8',
+    updatedAt: '13 de dez. de 2026',
     iconUrl: '/forjaslide-icon.png',
     accentColor: '#8B5CF6',
     installerUrl:
-      'https://github.com/jeanjpimenta/forjatex-suite/releases/latest/download/ForjaSlide_1.0.0_x64_en-US.msi',
-    installerFile: 'ForjaSlide_1.0.0_x64_en-US.msi',
+      'https://github.com/jeanjpimenta/forjatex-suite/releases/latest/download/ForjaSlide_1.0.8_x64_en-US.msi',
+    installerFile: 'ForjaSlide_1.0.8_x64_en-US.msi',
     msiUrl:
-      'https://github.com/jeanjpimenta/forjatex-suite/releases/latest/download/ForjaSlide_1.0.0_x64_en-US.msi',
-    msiFile: 'ForjaSlide_1.0.0_x64_en-US.msi',
+      'https://github.com/jeanjpimenta/forjatex-suite/releases/latest/download/ForjaSlide_1.0.8_x64_en-US.msi',
+    msiFile: 'ForjaSlide_1.0.8_x64_en-US.msi',
     exeUrl:
-      'https://github.com/jeanjpimenta/forjatex-suite/releases/latest/download/ForjaSlide_1.0.0_x64-setup.exe',
-    exeFile: 'ForjaSlide_1.0.0_x64-setup.exe',
+      'https://github.com/jeanjpimenta/forjatex-suite/releases/latest/download/ForjaSlide_1.0.8_x64-setup.exe',
+    exeFile: 'ForjaSlide_1.0.8_x64-setup.exe',
     debUrl:
-      'https://github.com/jeanjpimenta/forjatex-suite/releases/latest/download/ForjaSlide_1.0.0_amd64.deb',
-    debFile: 'ForjaSlide_1.0.0_amd64.deb',
+      'https://github.com/jeanjpimenta/forjatex-suite/releases/latest/download/ForjaSlide_1.0.8_amd64.deb',
+    debFile: 'ForjaSlide_1.0.8_amd64.deb',
     appImageUrl:
-      'https://github.com/jeanjpimenta/forjatex-suite/releases/latest/download/ForjaSlide_1.0.0_amd64.AppImage',
-    appImageFile: 'ForjaSlide_1.0.0_amd64.AppImage',
-    changelog: 'v1.0.0: Visão do apresentador + janela do público, suporte nativo pgfpages, laser, caneta e atalhos.',
+      'https://github.com/jeanjpimenta/forjatex-suite/releases/latest/download/ForjaSlide_1.0.8_amd64.AppImage',
+    appImageFile: 'ForjaSlide_1.0.8_amd64.AppImage',
+    apkUrl:
+      'https://github.com/jeanjpimenta/forjatex-suite/releases/latest/download/ForjaSlide_1.0.8_android_arm64.apk',
+    apkFile: 'ForjaSlide_1.0.8_android_arm64.apk',
+    changelog:
+      'v1.0.8: Suporte a Android (.apk para tablets) e Controle Remoto via navegador (QR Code + PIN).',
   },
   {
     id: 'forjasnap',
@@ -269,9 +275,9 @@ const APP_COPY: Record<
         'Crie apresentações LaTeX Beamer visualmente com galeria de temas, 2 colunas, blocos, overlays e notas de 2ª tela.',
     },
     forjaslide: {
-      subtitle: 'Apresentador PDF & Beamer',
+      subtitle: 'Apresentador PDF & Beamer (Win / Linux / Android)',
       description:
-        'Apresente PDFs e slides Beamer em duas telas com notas (pgfpages), próximo slide, laser, caneta e cronômetro.',
+        'Apresente PDFs e slides Beamer em duas telas com notas (pgfpages/.pdfpc), Teleprompter, Controle Remoto no tablet/celular (QR Code), auditoria WCAG 2.2 e versão Android (.apk).',
     },
     forjasnap: {
       subtitle: 'OCR de equações e tabelas',
@@ -309,9 +315,9 @@ const APP_COPY: Record<
         'Visually build LaTeX Beamer presentations with theme gallery, columns, semantic blocks, overlays, and 2nd-screen notes.',
     },
     forjaslide: {
-      subtitle: 'PDF & Beamer Presenter',
+      subtitle: 'PDF & Beamer Presenter (Win / Linux / Android)',
       description:
-        'Present PDF and Beamer slides across dual displays with native pgfpages notes, next slide preview, laser, pen, and timer.',
+        'Present PDF and Beamer slides across dual displays with pgfpages/.pdfpc notes, synced Teleprompter, Browser Remote Control (QR Code), WCAG 2.2 audit, and Android (.apk) option.',
     },
     forjasnap: {
       subtitle: 'Equation & Table OCR',
@@ -1348,6 +1354,7 @@ export default function App() {
                       <h2>{app.name}</h2>
                       <span className="ac-by-tag">
                         {locale === 'pt-BR' ? 'POR FORJATEX' : 'BY FORJATEX'}
+                        {app.apkUrl ? ' · + ANDROID' : ''}
                       </span>
                     </div>
                     <p className="ac-subtitle">
@@ -1464,6 +1471,17 @@ export default function App() {
                           >
                             Reinstalar / Atualizar (v{app.latestVersion})
                           </button>
+                          {app.apkUrl && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                void open(app.apkUrl!);
+                              }}
+                            >
+                              {locale === 'pt-BR' ? 'Baixar APK Android (Tablet)' : 'Download Android APK (Tablet)'}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {

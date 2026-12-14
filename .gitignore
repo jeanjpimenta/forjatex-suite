@@ -27,6 +27,12 @@ dist-ssr
 target/
 *.msi
 *.exe
+*.apk
+forjaslide/src-tauri/gen/android/.gradle/
+forjaslide/src-tauri/gen/android/build/
+forjaslide/src-tauri/gen/android/app/build/
+forjaslide/src-tauri/gen/android/app/src/main/jniLibs/
+forjaslide/src-tauri/gen/android/local.properties
 
 # Local IDE workspace, internal research notes and draft logos
 *.code-workspace

@@ -169,8 +169,68 @@ jobs:
           name: linux-bundles
           path: dist-linux/
 
+  build-android:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK & Build-Tools
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "ndk;28.2.13676358" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Setup Rust stable + Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Build ForjaSlide (Android APK)
+        working-directory: forjaslide
+        env:
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+        run: |
+          npm ci
+          npx tauri android build --apk --target aarch64
+
+      - name: Collect and sign ForjaSlide Android APK
+        run: |
+          mkdir -p dist-android/forjaslide
+          VER=$(python3 -c 'import json; print(json.load(open("forjaslide/src-tauri/tauri.conf.json"))["version"])')
+          RAW_APK=$(find forjaslide/src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          echo "Found APK: $RAW_APK"
+          OUT_APK="dist-android/forjaslide/ForjaSlide_${VER}_android_arm64.apk"
+          if echo "$RAW_APK" | grep -q "unsigned"; then
+            keytool -genkeypair -v -keystore /tmp/forjaslide-ci.keystore -alias forjaslide -keyalg RSA -keysize 2048 -validity 10000 -storepass forjaslide -keypass forjaslide -dname "CN=ForjaTeX,O=ArkheCode,C=BR"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks /tmp/forjaslide-ci.keystore --ks-pass pass:forjaslide --key-pass pass:forjaslide --out "$OUT_APK" "$RAW_APK"
+          else
+            cp "$RAW_APK" "$OUT_APK"
+          fi
+          ls -la dist-android/forjaslide
+
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-bundles
+          path: dist-android/
+
   publish-release:
-    needs: [build-windows, build-linux]
+    needs: [build-windows, build-linux, build-android]
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
@@ -186,6 +246,12 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: linux-bundles
+          path: release-assets
+
+      - name: Download Android bundles
+        uses: actions/download-artifact@v8
+        with:
+          name: android-bundles
           path: release-assets
 
       - name: Generate suite-manifest.json and flatten assets
@@ -298,7 +364,9 @@ jobs:
                       "debUrl": url(pick("forjaslide", ".deb")),
                       "appImageFile": pick("forjaslide", ".AppImage"),
                       "appImageUrl": url(pick("forjaslide", ".AppImage")),
-                      "changelog": f"Apresentador PDF & Beamer em Duas Telas ({tag})",
+                      "apkFile": pick("forjaslide", ".apk"),
+                      "apkUrl": url(pick("forjaslide", ".apk")),
+                      "changelog": f"Apresentador PDF & Beamer em Duas Telas + Android & Controle Remoto ({tag})",
                   },
                   {
                       "id": "forjabib",

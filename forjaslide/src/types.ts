@@ -165,3 +165,19 @@ export interface DeckTab {
   outline: OutlineSection[];
   logicalFrames: LogicalFrame[];
 }
+
+export interface RemoteStatus {
+  running: boolean;
+  port: number;
+  lanIp: string;
+  url: string;
+  pin: string;
+  clients: number;
+}
+
+export interface RemoteCommandPayload {
+  action: 'next' | 'prev' | 'goPage' | 'blackout' | 'frozen' | 'laser' | 'laserClear' | 'noteLineDelta';
+  page?: number;
+  x?: number;
+  y?: number;
+}

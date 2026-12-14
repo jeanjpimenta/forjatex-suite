@@ -1,6 +1,6 @@
 [package]
 name = "forjaslide"
-version = "1.0.7"
+version = "1.0.8"
 description = "ForjaSlide — Apresentador Profissional de Slides PDF & LaTeX Beamer"
 authors = ["Jean Pimenta <jean.pimenta@protonmail.com>", "Arkhé Code"]
 license = "GPL-3.0-or-later"
@@ -8,6 +8,10 @@ homepage = "https://forjatex.com.br"
 repository = "https://github.com/jeanjpimenta/forjatex-suite"
 edition = "2024"
 rust-version = "1.90"
+
+[lib]
+name = "forjaslide_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2.7.6", features = [] }
